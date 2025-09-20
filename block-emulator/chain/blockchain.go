@@ -1,0 +1,487 @@
+// Here the blockchain structrue is defined
+// each node in this system will maintain a blockchain object.
+
+package chain
+
+import (
+	"blockEmulator/core"
+	"blockEmulator/params"
+	"blockEmulator/storage"
+	"blockEmulator/utils"
+	"blockEmulator/statedb"
+	"bytes"
+	"errors"
+	"fmt"
+	"log"
+	// gethLog "github.com/ethereum/go-ethereum/log"
+	"math/big"
+	"sync"
+	"time"
+
+	"github.com/holiman/uint256"
+
+	//"github.com/bits-and-blooms/bitset"
+	"github.com/ethereum/go-ethereum/tests"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/state"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/core/rawdb"
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/core/vm"
+	gethCore "github.com/ethereum/go-ethereum/core"
+	"github.com/ethereum/go-ethereum/ethdb"
+	gethParams "github.com/ethereum/go-ethereum/params"
+	"github.com/ethereum/go-ethereum/trie"
+	"github.com/ethereum/go-ethereum/core/tracing"
+)
+
+type BlockChain struct {
+	db           ethdb.Database      // the leveldb database to store in the disk, for status trie
+	//triedb       *trie.Database      // the trie database which helps to store the status trie
+	ChainConfig  *params.ChainConfig // the chain configuration, which can help to identify the chain
+	CurrentBlock *core.Block         // the top block in this blockchain
+	Storage      *storage.Storage    // Storage is the bolt-db to store the blocks
+	Txpool       *core.TxPool        // the transaction pool
+	PartitionMap map[string]uint64   // the partition map which is defined by some algorithm can help account parition
+	pmlock       sync.RWMutex
+	Statedb  	*state.StateDB // statedb is used to maintain the account states
+	EVM 		*vm.EVM        // evm 用来执行智能合约
+	Env 		*core.StEnv    // evm 执行智能合约需要的环境变量
+}
+
+var GlobalChain *BlockChain
+
+// Get the transaction root, this root can be used to check the transactions
+func GetTxTreeRoot(txs []*core.Transaction) []byte {
+
+	rawTxs := make(types.Transactions, 0)
+	for _, tx := range txs {
+		rawTxs = append(rawTxs, tx.RawTx)
+	}
+	hash := types.DeriveSha(rawTxs, trie.NewStackTrie(nil))
+	return hash.Bytes()
+}
+
+// // Get bloom filter
+func GetBloomFilter(receipts types.Receipts) types.Bloom {
+	return types.MergeBloom(receipts)
+}
+
+// Write Partition Map
+func (bc *BlockChain) Update_PartitionMap(key string, val uint64) {
+	bc.pmlock.Lock()
+	defer bc.pmlock.Unlock()
+	bc.PartitionMap[key] = val
+}
+
+// Get parition (if not exist, return default)
+func (bc *BlockChain) Get_PartitionMap(key string) uint64 {
+	bc.pmlock.RLock()
+	defer bc.pmlock.RUnlock()
+	if _, ok := bc.PartitionMap[key]; !ok {
+		return uint64(utils.Addr2Shard(key))
+	}
+	return bc.PartitionMap[key]
+}
+
+// Send a transaction to the pool (need to decide which pool should be sended)
+func (bc *BlockChain) SendTx2Pool(txs []*core.Transaction) {
+	bc.Txpool.AddTxs2Pool(txs)
+}
+
+// generate (mine) a block, this function return a block
+func (bc *BlockChain) GenerateBlock(miner int32) *core.Block {
+	
+	var txs []*core.Transaction
+	// pack the transactions from the txpool
+
+	txs = bc.Txpool.PackTxs(bc.ChainConfig.BlockSize)
+	
+
+	bh := &core.BlockHeader{
+		ParentBlockHash: bc.CurrentBlock.Hash,
+		Number:          bc.CurrentBlock.Header.Number + 1,
+		Time:            time.Now(),
+	}
+	fmt.Println("Generating a new block, height = ", bh.Number, " with ", len(txs), " txs")
+	// handle transactions to build root
+	//rt := bc.GetUpdateStatusTrie(txs)
+	execRs, err := bc.ApplyTransaction(txs, bh.Number)
+	if err != nil {
+		log.Panic(err)
+	}
+	
+	bh.StateRoot = execRs.StateRoot
+	bh.TxRoot = GetTxTreeRoot(txs)
+	bh.Bloom = execRs.Bloom
+	bh.Miner = miner
+	b := core.NewBlock(bh, txs)
+
+	b.Hash = b.Header.Hash()
+
+	fmt.Println("Generated a new block, height = ", bh.Number, " with hash ", b.Hash, " tx root ", bh.TxRoot, " state root ", bh.StateRoot, " bloom ", bh.Bloom)
+	return b
+}
+
+// new a genisis block, this func will be invoked only once for a blockchain object
+func (bc *BlockChain) NewGenisisBlock() *core.Block {
+	body := make([]*core.Transaction, 0)
+	receipts    := make(types.Receipts, 0)
+	bh := &core.BlockHeader{
+		Number: 0,
+	}
+	// build an block
+	fmt.Println("Generating the genisis block")
+	bh.StateRoot = bc.Statedb.IntermediateRoot(false)
+	fmt.Println("genesis state root", bh.StateRoot.Hex())
+	bh.TxRoot = GetTxTreeRoot(body)
+	bh.Bloom =  GetBloomFilter(receipts)
+	b := core.NewBlock(bh, body)
+	b.Hash = b.Header.Hash()
+	fmt.Println("Generated the genisis block, height = ", bh.Number, " with hash ", b.Hash, " tx root ", bh.TxRoot, " state root ", bh.StateRoot, " bloom ", bh.Bloom)
+	return b
+}
+
+// add the genisis block in a blockchain
+func (bc *BlockChain) AddGenisisBlock(gb *core.Block) {
+	bc.Storage.AddBlock(gb)
+	newestHash, err := bc.Storage.GetNewestBlockHash()
+	if err != nil {
+		log.Panic()
+	}
+	curb, err := bc.Storage.GetBlock(newestHash)
+	if err != nil {
+		log.Panic()
+	}
+	bc.CurrentBlock = curb
+}
+
+// 这里在区块PBFT阶段会被调用，收到一个区块
+// add a block
+func (bc *BlockChain) AddBlock(b *core.Block) {
+	if b.Header.Number != bc.CurrentBlock.Header.Number+1 {
+		fmt.Println("the block height is not correct")
+		return
+	}
+
+	if !bytes.Equal(b.Header.ParentBlockHash, bc.CurrentBlock.Hash) {
+		fmt.Println("err parent block hash")
+		return
+	}
+
+	bc.CurrentBlock = b
+	bc.Storage.AddBlock(b)
+}
+
+// new a blockchain.
+// the ChainConfig is pre-defined to identify the blockchain; the db is the status trie database in disk
+func NewBlockChain(cc *params.ChainConfig) (*BlockChain, error) {
+	chainDBfp := params.DatabaseWrite_path + fmt.Sprintf("chainDB/S%d_N%d", cc.ShardID, cc.NodeID)
+
+	vmConfig := vm.Config{}
+	// Construct the chainconfig
+	var ethConfig *gethParams.ChainConfig
+	// 固定采用上海分支
+	if cConf, extraEips, err := tests.GetChainConfig("Shanghai"); err != nil {
+		return nil, fmt.Errorf("failed constructing chain configuration: %v", err)
+	} else {
+		ethConfig = cConf
+		vmConfig.ExtraEips = extraEips
+	}
+
+	alloc, err := core.PreDataLoader(params.AllocFilePath) // 加载 env 和 alloc
+
+	if err != nil {
+		fmt.Println("failed loading pre data")
+		fmt.Printf("%v\n", err)
+		return nil, fmt.Errorf("failed loading pre data: %v", err)
+	}
+
+	// statedb := statedb.MakeLevelDBPreState(*alloc) 
+	statedb := statedb.MakePreState(rawdb.NewMemoryDatabase(), *alloc)
+	
+	env := &core.StEnv{
+		Coinbase:         common.HexToAddress("0x0000000000000000000000000000000000000000"),
+		Difficulty:       big.NewInt(1),
+		Random:           big.NewInt(1),
+		ParentDifficulty: big.NewInt(1),
+		ParentBaseFee:    big.NewInt(1),
+		ParentGasUsed:    0,
+		ParentGasLimit:   10000000,
+		GasLimit:         1111111111111111111,
+		Number:           0,
+		Timestamp:        0x5f5e111,
+		BaseFee:          big.NewInt(1),
+	}
+
+	//evm := core.BuildEvm(*env, statedb, ethConfig, vmConfig, params.ShardNum)
+	evm := core.BuildEvm(*env, statedb, ethConfig, vmConfig, 2)
+
+	bc := &BlockChain{
+		ChainConfig:  cc,
+		Txpool:       core.NewTxPool(),
+		Storage:      storage.NewStorage(chainDBfp, cc),
+		PartitionMap: make(map[string]uint64),
+		Env:          env,
+		EVM:          evm,
+		Statedb:      statedb,
+	}
+	curHash, err := bc.Storage.GetNewestBlockHash()
+	if err != nil {
+		fmt.Println("There is no existed blockchain in the database. ")
+		// if the Storage bolt database cannot find the newest blockhash,
+		// it means the blockchain should be built in height = 0
+		if err.Error() == "cannot find the newest block hash" {
+			genisisBlock := bc.NewGenisisBlock()
+			bc.AddGenisisBlock(genisisBlock)
+			fmt.Println("New genisis block")
+			return bc, nil
+		}
+		log.Panic()
+	}
+
+	// there is a blockchain in the storage
+	fmt.Println("Existing blockchain found")
+	curb, err := bc.Storage.GetBlock(curHash)
+	if err != nil {
+		log.Panic()
+	}
+
+	bc.CurrentBlock = curb
+	// check the existence of the trie database
+	fmt.Println("Generated a new blockchain successfully")
+	return bc, nil
+}
+
+// check a block is valid or not in this blockchain config
+func (bc *BlockChain) IsValidBlock(b *core.Block) error {
+	if string(b.Header.ParentBlockHash) != string(bc.CurrentBlock.Hash) {
+		fmt.Println("the parentblock hash is not equal to the current block hash")
+		return errors.New("the parentblock hash is not equal to the current block hash")
+	} else if string(GetTxTreeRoot(b.Body)) != string(b.Header.TxRoot) {
+		fmt.Println("the transaction root is wrong")
+		return errors.New("the transaction root is wrong")
+	}
+	return nil
+}
+
+// close a blockChain, close the database inferfaces
+func (bc *BlockChain) CloseBlockChain() {
+	bc.Storage.DataBase.Close()
+	// bc.triedb.CommitPreimages()
+	bc.db.Close()
+}
+
+// print the details of a blockchain
+func (bc *BlockChain) PrintBlockChain() string {
+	vals := []interface{}{
+		bc.CurrentBlock.Header.Number,
+		bc.CurrentBlock.Hash,
+		bc.CurrentBlock.Header.StateRoot,
+		bc.CurrentBlock.Header.Time,
+		// bc.triedb,
+		// len(bc.Txpool.RelayPool[1]),
+	}
+	res := fmt.Sprintf("%v\n", vals)
+	fmt.Println(res)
+	return res
+}
+
+
+func (bc *BlockChain) ApplyTransaction(txs []*core.Transaction, height uint64) (*core.ExecutionResult, error) {
+
+	var (
+		txIndex     = 0
+		gaspool     = new(gethCore.GasPool)
+		blockHash   = common.Hash{0x13, 0x37}
+		gasUsed     = uint64(0)
+		receipts    = make(types.Receipts, 0)
+		signer      = new(types.Signer)
+	)
+	gaspool.AddGas(bc.Env.GasLimit)
+
+	for i, t := range txs {
+		tx := t.RawTx
+		txIndex++
+		fmt.Println("applying tx ", i, " hash ", tx.Hash(), " from ", tx.From(), " to ", tx.To())
+		if t.RWSetTx != nil  {
+			switch {
+			case t.RelayedRW:
+				// do the lock action
+				t.RelayedRW = false
+				t.Locked = true
+			case t.Locked:
+				t.Locked = false
+				t.CommitRw = true
+			case t.CommitRw:
+				t.CommitRw = false
+			}
+			continue
+			// execute next tx
+		}
+		var(
+			senderIn = false 
+			receiverIn = false
+		)
+		if (bc.Get_PartitionMap(tx.From().Hex()) == bc.ChainConfig.ShardID){
+			senderIn = true
+		}
+		if (tx.To() != nil) && (bc.Get_PartitionMap(tx.To().Hex()) == bc.ChainConfig.ShardID){
+			receiverIn = true
+		}
+		// 这里标识了交易是在哪里被执行的
+		code := bc.Statedb.GetCode(*tx.To())
+
+
+		if senderIn {
+			if len(code) <= 0 {   
+				// Convert *big.Int to *uint256.Int
+				value, overflow := uint256.FromBig(tx.Value())
+				if overflow {
+					fmt.Println("rejected tx", "index", i, "hash", tx.Hash(), "from", tx.From(), "error", "value overflow")
+					// rejectedTxs = append(rejectedTxs, &core.RejectedTx{i, "value overflow"})
+					continue
+				}
+				bc.Statedb.SubBalance(*tx.From(), value, tracing.BalanceChangeTransfer)
+				fmt.Println("SubBalance tx", "index", i, "hash", tx.Hash(), "from", tx.From(), "value", value)
+			}else {
+				// smart contract execution
+				one := new(big.Int)
+				one.SetInt64(1)
+				msg, err := gethCore.TransactionToMessage(tx, *signer, one, senderIn, receiverIn)
+				bc.Statedb.SetTxContext(tx.Hash(), txIndex)
+				var (
+					snapshot = bc.Statedb.Snapshot()
+					prevGas  = gaspool.Gas()
+				)
+				// 如果是跨合约调用，并且且调用方和被调用方不在同一个分片，则拒绝执行
+				msgResult, err := gethCore.ApplyMessage(bc.EVM, msg, gaspool)
+				// fmt.Printf("ApplyTransaction: height %d, tx %d, gasUsed %d, gasLimit %d, gasPrice %d\n", height, i, msgResult.UsedGas, tx.Gas(), tx.GasPrice().Uint64())
+				if msgResult.Err == vm.ErrCrossShardCall ||  err != nil {
+					if msgResult.Err == vm.ErrCrossShardCall {
+						// modify the transaction type and send it to the TEE for execution
+						t.SendTee = true
+					}
+					bc.Statedb.RevertToSnapshot(snapshot)
+					fmt.Println("rejected tx", "index", i, "hash", tx.Hash(), "from", msg.From, "error", err)
+					// rejectedTxs = append(rejectedTxs, &core.RejectedTx{i, err.Error()})
+					gaspool.SetGas(prevGas)
+					continue
+				}
+				gasUsed += msgResult.UsedGas
+				// Receipt:
+				{
+					var root []byte
+					root = bc.Statedb.IntermediateRoot(true).Bytes()
+
+					// Create a new receipt for the transaction, storing the intermediate root and
+					// gas used by the tx.
+					receipt := &types.Receipt{Type: tx.Type(), PostState: root, CumulativeGasUsed: gasUsed}
+					if msgResult.Failed() {
+						receipt.Status = types.ReceiptStatusFailed
+					} else {
+						receipt.Status = types.ReceiptStatusSuccessful
+					}
+					receipt.TxHash = tx.Hash()
+					receipt.GasUsed = msgResult.UsedGas
+
+					// If the transaction created a contract, store the creation address in the receipt.
+					if msg.To == nil {
+						receipt.ContractAddress = crypto.CreateAddress(bc.EVM.TxContext.Origin, tx.Nonce())
+					}
+
+					// Set the receipt logs and create the bloom filter.
+					receipt.Logs = bc.Statedb.GetLogs(tx.Hash(), height, blockHash, height)
+					receipt.Bloom = types.CreateBloom(receipt)
+
+					// These three are non-consensus fields:
+					//receipt.BlockHash
+					//receipt.BlockNumber
+					receipt.TransactionIndex = uint(txIndex)
+					receipts = append(receipts, receipt)
+				}
+			}
+		}
+
+		if receiverIn {
+			if len(code) <= 0 {   
+			// Convert *big.Int to *uint256.Int
+			value, overflow := uint256.FromBig(tx.Value())
+			if overflow {
+				fmt.Println("rejected tx", "index", i, "hash", tx.Hash(), "to", tx.To(), "error", "value overflow")
+				// rejectedTxs = append(rejectedTxs, &core.RejectedTx{i, "value overflow"})
+				continue
+			}
+			bc.Statedb.AddBalance(*tx.To(), value, tracing.BalanceChangeTransfer)
+			fmt.Println("AddBalance tx", "index", i, "hash", tx.Hash(), "to", tx.To(), "value", value)
+			}
+		}
+	}
+
+	blockNumber := new(big.Int).SetUint64(height)
+	root := bc.Statedb.IntermediateRoot(bc.EVM.ChainConfig().IsEIP158(blockNumber))
+
+	// root, err := bc.Statedb.Commit(height, true, true)
+	// if err != nil {
+	// 	return nil, fmt.Errorf("could not commit state: %v", err)
+	// }
+
+	execRs := &core.ExecutionResult{
+		StateRoot:   root,
+		//	TxRoot:      types.DeriveSha(includedTxs, trie.NewStackTrie(nil)),
+		ReceiptRoot: types.DeriveSha(receipts, trie.NewStackTrie(nil)),
+		Bloom:       types.MergeBloom(receipts),
+		Receipts:    receipts,
+		// Rejected:    rejectedTxs,
+	}
+	return  execRs, nil
+}
+
+
+func (bc *BlockChain) LockState(txHash string, addr string, key string, value string) bool {
+	a := common.HexToAddress(addr)
+	k := common.HexToHash(key)
+	v := common.HexToHash(value)
+	stateValue := bc.Statedb.GetState(a, k) // 读取当前状态
+	if stateValue != v {
+		// the state has been changed, lock failed
+		fmt.Println("LockState failed for tx ", txHash, " addr ", addr, " key ", key, " expect ", value, " actual ", stateValue.Hex())
+		return false
+	}
+	hash := common.HexToHash(txHash)
+	if bc.Statedb.LockState(a, k, hash) {
+		// the state has been locked by this tx before
+		return true
+	}
+	return false
+}
+
+func (bc *BlockChain) UnLockState(txHash string, addr string, key string) {
+	a := common.HexToAddress(addr)
+	k := common.HexToHash(key)
+	hash := common.HexToHash(txHash)
+	bc.Statedb.UnlockState(a, k, hash)
+}
+
+func (bc *BlockChain) WriteState(addr string, key string, value string) {
+	a := common.HexToAddress(addr)
+	k := common.HexToHash(key)
+	v := common.HexToHash(value)
+	bc.Statedb.SetState(a, k, v)
+}
+
+
+func (bc *BlockChain) WriteAccount(addr string, nonce uint64, balance string) {
+	a := common.HexToAddress(addr)
+
+	bal := new(big.Int)
+    bal, success := bal.SetString(balance, 10) // SetString parses the string balance into the uint256 format
+    if !success {
+        return 
+    }
+	uint256Bal := new(uint256.Int)
+    uint256Bal.SetBytes(bal.Bytes())
+
+	bc.Statedb.SetNonce(a, nonce, tracing.NonceChangeAuthorization)
+	bc.Statedb.SetBalance(a, uint256Bal, tracing.BalanceChangeTransfer)
+}

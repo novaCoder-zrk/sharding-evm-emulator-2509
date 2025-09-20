@@ -1,0 +1,94 @@
+{
+  "swagger": "2.0",
+  "info": {
+    "title": "api/enclave-host.proto",
+    "version": "version not set"
+  },
+  "consumes": [
+    "application/json"
+  ],
+  "produces": [
+    "application/json"
+  ],
+  "paths": {},
+  "definitions": {
+    "commonAccount": {
+      "type": "object",
+      "properties": {
+        "nonce": {
+          "type": "string",
+          "format": "int64"
+        },
+        "balance": {
+          "type": "string"
+        },
+        "root_hash": {
+          "type": "string"
+        },
+        "code_hash": {
+          "type": "string",
+          "format": "byte"
+        }
+      }
+    },
+    "commonGetAccountResponse": {
+      "type": "object",
+      "properties": {
+        "account": {
+          "$ref": "#/definitions/commonAccount"
+        }
+      }
+    },
+    "commonGetCodeResponse": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "format": "byte"
+        }
+      }
+    },
+    "commonGetStateResponse": {
+      "type": "object",
+      "properties": {
+        "state_hex": {
+          "type": "string",
+          "title": "result"
+        }
+      }
+    },
+    "protobufAny": {
+      "type": "object",
+      "properties": {
+        "type_url": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string",
+          "format": "byte"
+        }
+      }
+    },
+    "runtimeError": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "code": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "message": {
+          "type": "string"
+        },
+        "details": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/protobufAny"
+          }
+        }
+      }
+    }
+  }
+}

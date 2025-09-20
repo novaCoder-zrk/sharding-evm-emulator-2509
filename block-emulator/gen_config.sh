@@ -1,0 +1,1 @@
+go run main.go   -g  -S 1 -N 4

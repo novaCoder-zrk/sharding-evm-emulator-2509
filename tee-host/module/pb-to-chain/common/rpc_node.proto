@@ -1,0 +1,61 @@
+/*
+Copyright (C) BABEC. All rights reserved.
+Copyright (C) THL A29 Limited, a Tencent company. All rights reserved.
+
+SPDX-License-Identifier: Apache-2.0
+*/
+
+syntax = "proto3";
+
+option go_package = "tee-host/module/pb-to-chain-go/common";
+
+package common;
+
+
+
+message PutRWTxRequest {
+  bytes rw_tx_bytes = 1;
+}
+
+message PutRWTxResponse {
+  // result
+  bool success = 1;
+}
+
+
+
+message GetStateRequest {
+  // the state hex
+  string addr_hex = 1;
+  string key_hex = 2;
+}
+
+message GetStateResponse {
+  // result
+  string  state_hex = 1;
+}
+
+
+message Account {
+  int64 nonce = 1;
+  string balance = 2;
+  string root_hash = 3;
+  bytes code_hash = 4;
+}
+
+message GetAccountRequest {
+  string addr_hex = 1;
+}
+
+message GetAccountResponse {
+  Account account = 1;
+}
+
+
+message GetCodeRequest{
+  string addr_hex = 1;
+}
+
+message GetCodeResponse{
+  bytes code = 1;
+}

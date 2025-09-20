@@ -1,0 +1,44 @@
+/*
+Copyright (C) BABEC. All rights reserved.
+Copyright (C) THL A29 Limited, a Tencent company. All rights reserved.
+
+SPDX-License-Identifier: Apache-2.0
+*/
+
+syntax = "proto3";
+
+option go_package = "tee-host/module/pb-to-enclave-go/common";
+
+package common;
+
+
+message PutTxRequest {
+  
+  bytes txs_rlp = 1;
+
+}
+
+message State {
+  string addr_hex  = 1;
+  string key_hex   = 2;
+  string value_hex = 3;
+}
+
+message Account {
+  string addr_hex  = 1;
+  int64 nonce = 2;
+  string balance = 3;
+}
+
+// get the read and write set from enclave
+message PutTxResponse {
+  // result
+  //bool success = 1;
+  //repeated State read_states = 2;
+  //repeated State write_states = 3;
+  //repeated Account accounts = 4;
+  //bytes sign = 5;
+  bytes rw_tx_bytes = 1;
+}
+
+

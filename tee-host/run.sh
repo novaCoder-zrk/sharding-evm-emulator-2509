@@ -1,0 +1,1 @@
+./tee-host start -c ./config/config.yml

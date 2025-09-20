@@ -1,0 +1,30 @@
+/*
+ Copyright (C) THL A29 Limited, a Tencent company. All rights reserved.
+   SPDX-License-Identifier: Apache-2.0
+ */
+syntax = "proto3";
+
+option go_package = "tee-host/module/pb-enclave-host-go/api";
+
+package api;
+
+import "common/rpc_node.proto";
+
+import "google/api/annotations.proto";
+// import "google/protobuf/empty.proto";
+
+// api
+service Rpc {
+  // receive the state and account request from enclave
+  rpc GetState(common.GetStateRequest) returns (common.GetStateResponse);  
+
+  rpc GetAccount(common.GetAccountRequest) returns (common.GetAccountResponse);
+
+  // rpc SetStates(common.SetStatesRequest) returns (common.SetStatesRequest);
+
+  // rpc SetAccounts(common.SetAccountsRequest) returns (common.SetAccountsResponse);
+
+  rpc GetCode(common.GetCodeRequest) returns (common.GetCodeResponse);
+
+}
+

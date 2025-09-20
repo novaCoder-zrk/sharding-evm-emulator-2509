@@ -1,0 +1,73 @@
+/*
+Copyright (C) BABEC. All rights reserved.
+Copyright (C) THL A29 Limited, a Tencent company. All rights reserved.
+
+SPDX-License-Identifier: Apache-2.0
+*/
+
+syntax = "proto3";
+
+option go_package = "tee-host/module/pb-enclave-host-go/common";
+
+package common;
+
+message GetStateRequest {
+  // the state hex
+  string addr_hex = 1;
+  string key_hex = 2;
+}
+
+message GetStateResponse {
+  // result
+  string  state_hex = 1;
+}
+
+message State {
+  string addr_hex  = 1;
+  string key_hex   = 2;
+  string state_hex = 3;
+}
+
+message SetStatesRequest {
+  repeated State states = 1;
+  bytes sign = 2;
+}
+
+message SetStatesResponse {
+  bool success = 1;
+}
+
+message Account {
+  int64 nonce = 1;
+  string balance = 2;
+  string root_hash = 3;
+  bytes code_hash = 4;
+}
+
+message GetAccountRequest {
+  string addr_hex = 1;
+}
+
+message GetAccountResponse {
+  Account account = 1;
+}
+
+
+message SetAccountsRequest {
+  repeated Account accounts = 1;
+  bytes sign = 2;
+}
+
+
+message SetAccountsResponse {
+  bool success = 1;
+}
+
+
+message GetCodeRequest{
+  string addr_hex = 1;
+}
+
+message GetCodeResponse{
+  bytes code = 1;
+}

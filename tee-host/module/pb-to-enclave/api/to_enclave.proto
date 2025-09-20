@@ -1,0 +1,22 @@
+/*
+ Copyright (C) THL A29 Limited, a Tencent company. All rights reserved.
+   SPDX-License-Identifier: Apache-2.0
+ */
+syntax = "proto3";
+
+option go_package = "tee-host/module/pb-to-enclave-go/api";
+
+package api;
+
+import "common/rpc_node.proto";
+
+import "google/api/annotations.proto";
+// import "google/protobuf/empty.proto";
+
+// api
+service Rpc {
+
+  rpc PutTx(common.PutTxRequest) returns (common.PutTxResponse);  
+
+}
+

@@ -1,0 +1,1 @@
+./vsock-rpc start -c ./config/config.yml
