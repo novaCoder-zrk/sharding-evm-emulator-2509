@@ -7,6 +7,7 @@ import (
 	// "net"
 	"tee-host/module/pb-to-chain-go/api"
 	"tee-host/module/pb-to-chain-go/common"
+	"tee-host/module/partition"
 
 	"google.golang.org/grpc"
 
@@ -19,7 +20,7 @@ import (
 
 func PutRWTx(rwTxBytes []byte) error{
 
-	address := "127.0.0.1:12886" // change ip and port to chain node address
+	address := "localhost:12886" // send back to shard, modify this ip to real shard ip
 
 	conn, err := grpc.Dial(address, grpc.WithInsecure())  
 	if err != nil {
@@ -40,7 +41,8 @@ func PutRWTx(rwTxBytes []byte) error{
 }
 
 func GetState(addr string, key string) (string, error){
-	address := "127.0.0.1:12886" // change ip and port to chain node address
+
+	address := partition.GlobalMap.Address2Sahrd[addr] // get shard address from partition map
 
 	conn, err := grpc.Dial(address, grpc.WithInsecure())  
 	if err != nil {
@@ -63,8 +65,8 @@ func GetState(addr string, key string) (string, error){
 }
 
 func GetAccount(addr string) ( *common.Account, error){
-	address := "127.0.0.1:12886" // change ip and port to chain node address
 
+	address := partition.GlobalMap.Address2Sahrd[addr]
 	conn, err := grpc.Dial(address, grpc.WithInsecure())  
 	if err != nil {
 		return  nil, err
@@ -86,8 +88,8 @@ func GetAccount(addr string) ( *common.Account, error){
 
 
 func GetCode(addr string) ([]byte, error){
-	address := "127.0.0.1:12886" // change ip and port to chain node address
 
+	address := partition.GlobalMap.Address2Sahrd[addr]
 	conn, err := grpc.Dial(address, grpc.WithInsecure())  
 	if err != nil {
 		return  nil, err

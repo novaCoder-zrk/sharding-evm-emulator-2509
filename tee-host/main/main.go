@@ -8,6 +8,7 @@ package main
 import (
 	"fmt"
 
+	"tee-host/module/partition"
 	"tee-host/main/cmd"
 	"github.com/spf13/cobra"
 )
@@ -16,6 +17,8 @@ import (
 func main() {
 	mainCmd := &cobra.Command{Use: "tee-host"}
 	mainCmd.AddCommand(cmd.StartCMD())
+
+	partition.GlobalMap = partition.NewPartitionMap()
 
 	err := mainCmd.Execute()
 	if err != nil {

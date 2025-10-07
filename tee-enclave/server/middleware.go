@@ -56,7 +56,7 @@ func LoggingInterceptor(ctx context.Context, req interface{},
 }
 
 
-// GetClientAddr 获取客户端地址
+// GetClientAddr 
 //  @param ctx
 //  @return string
 func GetClientAddr(ctx context.Context) string {
