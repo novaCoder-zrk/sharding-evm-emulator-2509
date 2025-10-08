@@ -1,0 +1,9 @@
+dataset: transactions
+features: multi
+seq_len: 64
+horizon: 1
+cut: null
+runs: 1
+n_epochs: 5
+val_interval: 1
+output_dir: outputs/
