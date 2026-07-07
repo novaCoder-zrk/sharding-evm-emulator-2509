@@ -82,18 +82,20 @@ def _compute_node_features(
     value_col: str,
     ema_alpha: float,
 ) -> Tuple[torch.Tensor, Dict[str, int], pd.Index]:
-    """
-    Build a rich node feature matrix with frequency stats and amount stats (if available):
-    - total_out_degree, total_in_degree, total_degree
-    - active_blocks, freq_per_block, mean_counts_per_active_block, std_counts_per_block, ema_counts
-    - total_sent_amount, total_recv_amount, net_amount (zeros if value missing)
-    - recency (last active block normalized in [0,1])
 
-    Returns:
-      x: [num_nodes, num_features]
-      addr_to_idx: mapping
-      blocks_index: sorted unique block numbers index
-    """
+    # Build a rich node feature matrix with frequency stats and amount stats (if available):
+    # - total_out_degree, total_in_degree, total_degree
+    # - active_blocks, freq_per_block, mean_counts_per_active_block, std_counts_per_block, ema_counts
+    # - total_sent_amount, total_recv_amount, net_amount (zeros if value missing)
+    # - recency (last active block normalized in [0,1])
+    
+
+    # Returns:
+    #   x: [num_nodes, num_features]
+    #   addr_to_idx: mapping
+    #   blocks_index: sorted unique block numbers index
+
+    
     addr_to_idx = {addr: i for i, addr in enumerate(addresses)}
 
     # Build long-form for frequency counts per block per address

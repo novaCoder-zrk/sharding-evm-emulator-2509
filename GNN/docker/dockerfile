@@ -1,0 +1,39 @@
+FROM nvidia/cuda:11.6.2-cudnn8-runtime-ubuntu20.04
+
+# 基础工具
+RUN apt-get update && apt-get install -y \
+    wget git curl ca-certificates build-essential && \
+    rm -rf /var/lib/apt/lists/*
+
+# 安装 Miniconda
+ENV CONDA_DIR=/opt/conda
+RUN wget --quiet https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh -O /tmp/miniconda.sh && \
+    bash /tmp/miniconda.sh -b -p $CONDA_DIR && \
+    rm /tmp/miniconda.sh
+ENV PATH=$CONDA_DIR/bin:$PATH
+
+# 创建 conda 环境
+RUN conda create -y -n gnn python=3.9
+SHELL ["bash", "-lc"]
+
+# 激活环境并安装 PyTorch 1.12.1 + CUDA 11.6
+RUN conda activate gnn && \
+    conda install -y pytorch==1.12.1 cudatoolkit=11.6 -c pytorch -c nvidia
+
+# 安装 PyG 依赖（CUDA 11.6 版本）
+RUN conda activate gnn && \
+    pip install torch_scatter torch_sparse torch_cluster torch_spline_conv \
+    -f https://data.pyg.org/whl/torch-1.12.1+cu116.html
+
+# 安装 PyG 主包
+RUN conda activate gnn && pip install torch_geometric==2.1.0
+
+# 安装 torch_geometric_temporal
+RUN conda activate gnn && pip install torch_geometric_temporal==0.54.0
+
+# 安装你的依赖
+RUN conda activate gnn && pip install \
+    numpy==1.20.3 pandas==1.2.4 matplotlib==3.4.2 \
+    PyYAML==5.4.1 scikit_learn==0.24.2
+
+CMD ["bash"]
