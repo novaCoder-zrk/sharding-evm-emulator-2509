@@ -237,36 +237,130 @@ func (m *PutTxResponse) GetRwTxBytes() []byte {
 	return nil
 }
 
+// ExecBlock: 整块 txs 一次送入 enclave，enclave 用一个持久 StateDB 顺序执行，
+// 返回每笔 tx 的 RWSetTx（JSON 字节，含 Deps）。
+type ExecBlockRequest struct {
+	TxsRlp [][]byte `protobuf:"bytes,1,rep,name=txs_rlp,json=txsRlp,proto3" json:"txs_rlp,omitempty"`
+}
+
+func (m *ExecBlockRequest) Reset()         { *m = ExecBlockRequest{} }
+func (m *ExecBlockRequest) String() string { return proto.CompactTextString(m) }
+func (*ExecBlockRequest) ProtoMessage()    {}
+func (*ExecBlockRequest) Descriptor() ([]byte, []int) {
+	return fileDescriptor_91aa8b68f060c490, []int{4}
+}
+func (m *ExecBlockRequest) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *ExecBlockRequest) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_ExecBlockRequest.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *ExecBlockRequest) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_ExecBlockRequest.Merge(m, src)
+}
+func (m *ExecBlockRequest) XXX_Size() int {
+	return m.Size()
+}
+func (m *ExecBlockRequest) XXX_DiscardUnknown() {
+	xxx_messageInfo_ExecBlockRequest.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_ExecBlockRequest proto.InternalMessageInfo
+
+func (m *ExecBlockRequest) GetTxsRlp() [][]byte {
+	if m != nil {
+		return m.TxsRlp
+	}
+	return nil
+}
+
+type ExecBlockResponse struct {
+	RwTxBytes [][]byte `protobuf:"bytes,1,rep,name=rw_tx_bytes,json=rwTxBytes,proto3" json:"rw_tx_bytes,omitempty"`
+}
+
+func (m *ExecBlockResponse) Reset()         { *m = ExecBlockResponse{} }
+func (m *ExecBlockResponse) String() string { return proto.CompactTextString(m) }
+func (*ExecBlockResponse) ProtoMessage()    {}
+func (*ExecBlockResponse) Descriptor() ([]byte, []int) {
+	return fileDescriptor_91aa8b68f060c490, []int{5}
+}
+func (m *ExecBlockResponse) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *ExecBlockResponse) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_ExecBlockResponse.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *ExecBlockResponse) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_ExecBlockResponse.Merge(m, src)
+}
+func (m *ExecBlockResponse) XXX_Size() int {
+	return m.Size()
+}
+func (m *ExecBlockResponse) XXX_DiscardUnknown() {
+	xxx_messageInfo_ExecBlockResponse.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_ExecBlockResponse proto.InternalMessageInfo
+
+func (m *ExecBlockResponse) GetRwTxBytes() [][]byte {
+	if m != nil {
+		return m.RwTxBytes
+	}
+	return nil
+}
+
 func init() {
 	proto.RegisterType((*PutTxRequest)(nil), "common.PutTxRequest")
 	proto.RegisterType((*State)(nil), "common.State")
 	proto.RegisterType((*Account)(nil), "common.Account")
 	proto.RegisterType((*PutTxResponse)(nil), "common.PutTxResponse")
+	proto.RegisterType((*ExecBlockRequest)(nil), "common.ExecBlockRequest")
+	proto.RegisterType((*ExecBlockResponse)(nil), "common.ExecBlockResponse")
 }
 
 func init() { proto.RegisterFile("common/rpc_node.proto", fileDescriptor_91aa8b68f060c490) }
 
 var fileDescriptor_91aa8b68f060c490 = []byte{
-	// 291 bytes of a gzipped FileDescriptorProto
-	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x7c, 0x90, 0xb1, 0x4e, 0xf3, 0x30,
-	0x14, 0x85, 0x9b, 0xbf, 0x6a, 0xd2, 0xfa, 0x2f, 0x4b, 0x04, 0xa2, 0x08, 0xc9, 0x42, 0x59, 0xca,
-	0x12, 0x32, 0xf0, 0x04, 0xed, 0xd4, 0x11, 0x85, 0x0e, 0x88, 0x25, 0x4a, 0x9c, 0x2b, 0x2a, 0xd5,
-	0xf5, 0x35, 0xf6, 0x4d, 0xeb, 0xbe, 0x05, 0x8f, 0xc5, 0xd8, 0x91, 0x11, 0xb5, 0x2f, 0x82, 0xe2,
-	0x94, 0x95, 0xf1, 0x7c, 0x9f, 0x7d, 0xa4, 0x7b, 0xd8, 0x95, 0xc0, 0xcd, 0x06, 0x55, 0x66, 0xb4,
-	0x28, 0x14, 0xd6, 0xf0, 0xa0, 0x0d, 0x12, 0xc6, 0x61, 0x87, 0x93, 0x29, 0x1b, 0x3f, 0x35, 0xb4,
-	0x74, 0x39, 0xbc, 0x37, 0x60, 0x29, 0xbe, 0x66, 0x11, 0x39, 0x5b, 0x18, 0xa9, 0x27, 0xc1, 0x5d,
-	0x70, 0x3f, 0xce, 0x43, 0x72, 0x36, 0x97, 0x3a, 0x79, 0x61, 0x83, 0x67, 0x2a, 0x09, 0xe2, 0x1b,
-	0x36, 0x2c, 0xeb, 0xda, 0x14, 0x2b, 0x70, 0xfe, 0xc9, 0x28, 0x8f, 0xda, 0xbc, 0x00, 0xd7, 0x7e,
-	0x5e, 0xc3, 0xde, 0x9b, 0x7f, 0xde, 0x84, 0x6b, 0xd8, 0xb7, 0xe2, 0x96, 0x8d, 0xb6, 0xa5, 0x6c,
-	0xc0, 0xab, 0xbe, 0x57, 0x43, 0x0f, 0x16, 0xe0, 0x92, 0x25, 0x8b, 0x66, 0x42, 0x60, 0xa3, 0xe8,
-	0xaf, 0xee, 0x4b, 0x36, 0x50, 0xa8, 0x04, 0xf8, 0xe6, 0x7e, 0xde, 0x85, 0x78, 0xc2, 0xa2, 0xaa,
-	0x94, 0x65, 0xcb, 0xbb, 0xda, 0xdf, 0x98, 0x64, 0xec, 0xe2, 0x7c, 0x98, 0xd5, 0xa8, 0x2c, 0xc4,
-	0x9c, 0xfd, 0x37, 0xbb, 0x82, 0x5c, 0x51, 0xed, 0x09, 0xec, 0xf9, 0xba, 0x91, 0xd9, 0x2d, 0xdd,
-	0xbc, 0x05, 0xf3, 0xd9, 0xe7, 0x91, 0x07, 0x87, 0x23, 0x0f, 0xbe, 0x8f, 0x3c, 0xf8, 0x38, 0xf1,
-	0xde, 0xe1, 0xc4, 0x7b, 0x5f, 0x27, 0xde, 0x7b, 0x9d, 0x12, 0x40, 0xba, 0x42, 0x4b, 0xd9, 0x06,
-	0xeb, 0x46, 0x42, 0xa6, 0xab, 0x94, 0x30, 0x05, 0x25, 0x64, 0xb9, 0x85, 0xf4, 0x0d, 0xb3, 0x6e,
-	0xcc, 0x2a, 0xf4, 0xdb, 0x3e, 0xfe, 0x04, 0x00, 0x00, 0xff, 0xff, 0x90, 0xae, 0x81, 0x04, 0x74,
-	0x01, 0x00, 0x00,
+	// 322 bytes of a gzipped FileDescriptorProto
+	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x7c, 0x91, 0xc1, 0x4a, 0xfb, 0x40,
+	0x10, 0xc6, 0x9b, 0x7f, 0x68, 0xd2, 0xee, 0xbf, 0x82, 0x06, 0xc5, 0x8a, 0x10, 0x24, 0x97, 0x0a,
+	0x12, 0x73, 0xe8, 0x13, 0xb4, 0x20, 0xf4, 0x28, 0xb1, 0x07, 0xf1, 0x12, 0x92, 0xcd, 0x60, 0xa1,
+	0xdb, 0x9d, 0x98, 0x9d, 0xb4, 0xdb, 0xb7, 0xf0, 0xb1, 0x3c, 0xf6, 0xe8, 0x51, 0xda, 0x17, 0x91,
+	0x6c, 0x2a, 0x54, 0x50, 0x8f, 0xdf, 0xf7, 0x9b, 0xf9, 0x86, 0x99, 0x61, 0x67, 0x1c, 0x17, 0x0b,
+	0x94, 0x51, 0x59, 0xf0, 0x44, 0x62, 0x0e, 0xb7, 0x45, 0x89, 0x84, 0x9e, 0xd3, 0xd8, 0xc1, 0x80,
+	0xf5, 0xee, 0x2b, 0x9a, 0xea, 0x18, 0x5e, 0x2a, 0x50, 0xe4, 0x9d, 0x33, 0x97, 0xb4, 0x4a, 0x4a,
+	0x51, 0xf4, 0xad, 0x2b, 0xeb, 0xba, 0x17, 0x3b, 0xa4, 0x55, 0x2c, 0x8a, 0xe0, 0x91, 0xb5, 0x1f,
+	0x28, 0x25, 0xf0, 0x2e, 0x58, 0x27, 0xcd, 0xf3, 0x32, 0x99, 0x81, 0x36, 0x25, 0xdd, 0xd8, 0xad,
+	0xf5, 0x04, 0x74, 0xdd, 0x3c, 0x87, 0xb5, 0x21, 0xff, 0x0c, 0x71, 0xe6, 0xb0, 0xae, 0xc1, 0x25,
+	0xeb, 0x2e, 0x53, 0x51, 0x81, 0x41, 0xb6, 0x41, 0x1d, 0x63, 0x4c, 0x40, 0x07, 0x53, 0xe6, 0x8e,
+	0x38, 0xc7, 0x4a, 0xd2, 0x5f, 0xd9, 0xa7, 0xac, 0x2d, 0x51, 0x72, 0x30, 0xc9, 0x76, 0xdc, 0x08,
+	0xaf, 0xcf, 0xdc, 0x2c, 0x15, 0x69, 0xed, 0x37, 0xb1, 0x5f, 0x32, 0x88, 0xd8, 0xd1, 0x7e, 0x31,
+	0x55, 0xa0, 0x54, 0xe0, 0xf9, 0xec, 0x7f, 0xb9, 0x4a, 0x48, 0x27, 0xd9, 0x9a, 0x40, 0xed, 0xb7,
+	0xeb, 0x96, 0xab, 0xa9, 0x1e, 0xd7, 0x46, 0x70, 0xc3, 0x8e, 0xef, 0x34, 0xf0, 0xb1, 0x40, 0x3e,
+	0xff, 0xf1, 0x1a, 0xf6, 0xc1, 0x35, 0x86, 0xec, 0xe4, 0xa0, 0xf8, 0xb7, 0x09, 0xf6, 0xb7, 0x09,
+	0xe3, 0xd1, 0xdb, 0xd6, 0xb7, 0x36, 0x5b, 0xdf, 0xfa, 0xd8, 0xfa, 0xd6, 0xeb, 0xce, 0x6f, 0x6d,
+	0x76, 0x7e, 0xeb, 0x7d, 0xe7, 0xb7, 0x9e, 0x06, 0x04, 0x10, 0xce, 0x50, 0x51, 0xb4, 0xc0, 0xbc,
+	0x12, 0x10, 0x15, 0x59, 0x48, 0x18, 0x82, 0xe4, 0x22, 0x5d, 0x42, 0xf8, 0x8c, 0x51, 0xf3, 0xae,
+	0xcc, 0x31, 0xdf, 0x1b, 0x7e, 0x06, 0x00, 0x00, 0xff, 0xff, 0x32, 0x23, 0xaf, 0x93, 0xd6, 0x01,
+	0x00, 0x00,
 }
 
 func (m *PutTxRequest) Marshal() (dAtA []byte, err error) {
@@ -415,6 +509,70 @@ func (m *PutTxResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	return len(dAtA) - i, nil
 }
 
+func (m *ExecBlockRequest) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *ExecBlockRequest) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *ExecBlockRequest) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.TxsRlp) > 0 {
+		for iNdEx := len(m.TxsRlp) - 1; iNdEx >= 0; iNdEx-- {
+			i -= len(m.TxsRlp[iNdEx])
+			copy(dAtA[i:], m.TxsRlp[iNdEx])
+			i = encodeVarintRpcNode(dAtA, i, uint64(len(m.TxsRlp[iNdEx])))
+			i--
+			dAtA[i] = 0xa
+		}
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *ExecBlockResponse) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *ExecBlockResponse) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *ExecBlockResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.RwTxBytes) > 0 {
+		for iNdEx := len(m.RwTxBytes) - 1; iNdEx >= 0; iNdEx-- {
+			i -= len(m.RwTxBytes[iNdEx])
+			copy(dAtA[i:], m.RwTxBytes[iNdEx])
+			i = encodeVarintRpcNode(dAtA, i, uint64(len(m.RwTxBytes[iNdEx])))
+			i--
+			dAtA[i] = 0xa
+		}
+	}
+	return len(dAtA) - i, nil
+}
+
 func encodeVarintRpcNode(dAtA []byte, offset int, v uint64) int {
 	offset -= sovRpcNode(v)
 	base := offset
@@ -489,6 +647,36 @@ func (m *PutTxResponse) Size() (n int) {
 	l = len(m.RwTxBytes)
 	if l > 0 {
 		n += 1 + l + sovRpcNode(uint64(l))
+	}
+	return n
+}
+
+func (m *ExecBlockRequest) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if len(m.TxsRlp) > 0 {
+		for _, b := range m.TxsRlp {
+			l = len(b)
+			n += 1 + l + sovRpcNode(uint64(l))
+		}
+	}
+	return n
+}
+
+func (m *ExecBlockResponse) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if len(m.RwTxBytes) > 0 {
+		for _, b := range m.RwTxBytes {
+			l = len(b)
+			n += 1 + l + sovRpcNode(uint64(l))
+		}
 	}
 	return n
 }
@@ -924,6 +1112,170 @@ func (m *PutTxResponse) Unmarshal(dAtA []byte) error {
 			if m.RwTxBytes == nil {
 				m.RwTxBytes = []byte{}
 			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipRpcNode(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthRpcNode
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *ExecBlockRequest) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowRpcNode
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: ExecBlockRequest: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: ExecBlockRequest: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field TxsRlp", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowRpcNode
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthRpcNode
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthRpcNode
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.TxsRlp = append(m.TxsRlp, make([]byte, postIndex-iNdEx))
+			copy(m.TxsRlp[len(m.TxsRlp)-1], dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipRpcNode(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthRpcNode
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *ExecBlockResponse) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowRpcNode
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: ExecBlockResponse: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: ExecBlockResponse: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field RwTxBytes", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowRpcNode
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthRpcNode
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthRpcNode
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.RwTxBytes = append(m.RwTxBytes, make([]byte, postIndex-iNdEx))
+			copy(m.RwTxBytes[len(m.RwTxBytes)-1], dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
 		default:
 			iNdEx = preIndex

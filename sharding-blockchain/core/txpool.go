@@ -17,7 +17,11 @@ type TxPool struct {
 	lock      sync.Mutex
 	// The pending list is ignored
 	Locked    map[string]map[uint64]bool  // locked[txhash][shardid] = true/false
-	CrossStatus map[string]string     // crossStatus[txhash] = "waiting" | "commited" |  "reverted"
+	CrossStatus map[string]string     // crossStatus[txhash] = ""(waiting) | "commited" | "reverted"
+	// 机制3（Deps 级联）：RWTxRegistry 登记本分片收到的每笔 RWSetTx（按 txHash），供 TryCommit 查其 Deps；
+	// DepReverse 反向索引：被依赖 txHash -> 依赖它的 txHash 集合，供前序提交/回滚时唤醒后续。
+	RWTxRegistry map[string]*Transaction
+	DepReverse   map[string]map[string]bool
 
 }
 
@@ -27,6 +31,8 @@ func NewTxPool() *TxPool {
 		RelayPool: make(map[uint64][]*Transaction),
 		Locked : make(map[string]map[uint64]bool),  // locked[txhash][shardid] = true/false
 		CrossStatus : make(map[string]string),      // crossStatus[txhash] = "waiting" | "commited" | "failed"
+		RWTxRegistry: make(map[string]*Transaction),
+		DepReverse:   make(map[string]map[string]bool),
 	}
 }
 
@@ -177,33 +183,92 @@ func (txpool *TxPool) TransferTxs(addr utils.Address) []*Transaction {
 	return txTransfered
 }
 
-// try to commit a cross-shard transaction ->  waiting | commited | failed | reverted
+// try to commit a cross-shard transaction -> waiting | commited | reverted
+// 机制3：在"自身锁全齐"基础上增加读依赖门控：
+//   - 任一读依赖 reverted -> 本 tx reverted（级联回滚）
+//   - 任一读依赖未 commited -> waiting（提交等待：后续须等前序提交）
+//   - 全部读依赖 commited 且自身锁全齐 -> commited
+// 终态（commited/reverted）单调：迟到的回复不翻转终态。
 func (txpool *TxPool) TryCommit(txHash string, shardid uint64, lockResult string) string {
 	txpool.lock.Lock()
 	defer txpool.lock.Unlock()
-	// if fail to lock the state
-
+	// 已终态：迟到回复不翻转
+	if v, ok := txpool.CrossStatus[txHash]; ok && (v == "commited" || v == "reverted") {
+		return v
+	}
 	if lockResult == "failed" {
 		txpool.CrossStatus[txHash] = "reverted"
 		return "reverted"
-	}
-
-	if v, ok := txpool.CrossStatus[txHash]; ok {
-		if v == "reverted" {
-			return v
-		}
 	}
 	if _, ok := txpool.Locked[txHash]; !ok {
 		txpool.Locked[txHash] = make(map[uint64]bool)
 	}
 	txpool.Locked[txHash][shardid] = true
+	return txpool.recheckLocked(txHash)
+}
 
-	status := "commited"
-	for _, locked := range txpool.Locked[txHash] {
-		if !locked {
-			status = "waiting"
-			break
+// RecheckCommit 不带新锁结果地重评（供 wakeDependents 在前序提交/回滚后唤醒后续）。
+func (txpool *TxPool) RecheckCommit(txHash string) string {
+	txpool.lock.Lock()
+	defer txpool.lock.Unlock()
+	return txpool.recheckLocked(txHash)
+}
+
+// recheckLocked 假设已持锁。重评读依赖 + 自身锁，必要时置终态。返回当前状态。
+func (txpool *TxPool) recheckLocked(txHash string) string {
+	if v, ok := txpool.CrossStatus[txHash]; ok {
+		if v == "reverted" {
+			return "reverted"
+		}
+		if v == "commited" {
+			return "commited"
 		}
 	}
-	return status
+	// 读依赖门控
+	if rw, hasRw := txpool.RWTxRegistry[txHash]; hasRw && rw != nil && rw.RWSetTx != nil {
+		for _, dep := range rw.RWSetTx.Deps {
+			switch txpool.CrossStatus[string(dep)] {
+			case "reverted":
+				txpool.CrossStatus[txHash] = "reverted"
+				return "reverted"
+			case "commited":
+				// 该依赖已提交，继续
+			default:
+				// 依赖未提交（""/waiting）-> 等待
+				return "waiting"
+			}
+		}
+	}
+	// 全部读依赖已提交；查自身锁
+	locks, ok := txpool.Locked[txHash]
+	if !ok {
+		return "waiting"
+	}
+	for _, locked := range locks {
+		if !locked {
+			return "waiting"
+		}
+	}
+	txpool.CrossStatus[txHash] = "commited"
+	return "commited"
+}
+
+// GetCrossStatus 返回 txHash 当前状态（"" 表示 waiting/未定）。
+func (txpool *TxPool) GetCrossStatus(txHash string) string {
+	txpool.lock.Lock()
+	defer txpool.lock.Unlock()
+	return txpool.CrossStatus[txHash]
+}
+
+// DependentsOf 返回依赖 txHash 的 txHash 列表（拷贝，调用方可安全遍历）。
+func (txpool *TxPool) DependentsOf(txHash string) []string {
+	txpool.lock.Lock()
+	defer txpool.lock.Unlock()
+	res := make([]string, 0)
+	if deps, ok := txpool.DepReverse[txHash]; ok {
+		for d := range deps {
+			res = append(res, d)
+		}
+	}
+	return res
 }

@@ -2,8 +2,8 @@ package request_chain
 
 import (
 	"context"
+	"fmt"
 	// "encoding/json"
-	// "fmt"
 	// "net"
 	"tee-host/module/pb-to-chain-go/api"
 	"tee-host/module/pb-to-chain-go/common"
@@ -18,13 +18,19 @@ import (
 )
 
 
-func PutRWTx(rwTxBytes []byte) error{
+// PutRWTx 把 TEE 产出的 RWSetTx 回推到源分片（调用 SendTxs 的分片）的 rpc_server。
+// shardID 由 block_pool 从 TxsRequest.shard_id 透传而来；越界/未配置端点返回明确错误。
+func PutRWTx(rwTxBytes []byte, shardID int) error {
 
-	address := "localhost:12886" // send back to shard, modify this ip to real shard ip
+	address := partition.GlobalMap.GetShardEndpointByShardID(shardID)
+	if address == "" {
+		return fmt.Errorf("PutRWTx: no rpc endpoint for shard %d (shard_num=%d, endpoints=%d)",
+			shardID, partition.GlobalMap.ShardNum, len(partition.GlobalMap.ShardEndpoints))
+	}
 
-	conn, err := grpc.Dial(address, grpc.WithInsecure())  
+	conn, err := grpc.Dial(address, grpc.WithInsecure())
 	if err != nil {
-		return  err
+		return err
 	}
 	defer conn.Close()
 
@@ -37,14 +43,18 @@ func PutRWTx(rwTxBytes []byte) error{
 	if err != nil {
 		return err
 	}
-	return  nil
+	return nil
 }
 
 func GetState(addr string, key string) (string, error){
 
-	address := partition.GlobalMap.Address2Sahrd[addr] // get shard address from partition map
+	address := partition.GlobalMap.GetShardEndpoint(addr) // 按 addr 路由到对应分片 rpc_server
+	if address == "" {
+		return "", fmt.Errorf("GetState: no rpc endpoint for shard of addr %s (shard_num=%d, endpoints=%d)",
+			addr, partition.GlobalMap.ShardNum, len(partition.GlobalMap.ShardEndpoints))
+	}
 
-	conn, err := grpc.Dial(address, grpc.WithInsecure())  
+	conn, err := grpc.Dial(address, grpc.WithInsecure())
 	if err != nil {
 		return  "", err
 	}
@@ -66,8 +76,12 @@ func GetState(addr string, key string) (string, error){
 
 func GetAccount(addr string) ( *common.Account, error){
 
-	address := partition.GlobalMap.Address2Sahrd[addr]
-	conn, err := grpc.Dial(address, grpc.WithInsecure())  
+	address := partition.GlobalMap.GetShardEndpoint(addr)
+	if address == "" {
+		return nil, fmt.Errorf("GetAccount: no rpc endpoint for shard of addr %s (shard_num=%d, endpoints=%d)",
+			addr, partition.GlobalMap.ShardNum, len(partition.GlobalMap.ShardEndpoints))
+	}
+	conn, err := grpc.Dial(address, grpc.WithInsecure())
 	if err != nil {
 		return  nil, err
 	}
@@ -89,8 +103,12 @@ func GetAccount(addr string) ( *common.Account, error){
 
 func GetCode(addr string) ([]byte, error){
 
-	address := partition.GlobalMap.Address2Sahrd[addr]
-	conn, err := grpc.Dial(address, grpc.WithInsecure())  
+	address := partition.GlobalMap.GetShardEndpoint(addr)
+	if address == "" {
+		return nil, fmt.Errorf("GetCode: no rpc endpoint for shard of addr %s (shard_num=%d, endpoints=%d)",
+			addr, partition.GlobalMap.ShardNum, len(partition.GlobalMap.ShardEndpoints))
+	}
+	conn, err := grpc.Dial(address, grpc.WithInsecure())
 	if err != nil {
 		return  nil, err
 	}

@@ -11,3 +11,27 @@ rpc:
 
 contract:
   contract_name: documentStore
+
+# tee-host ↔ tee-enclave 通信配置
+# mode: tcp（普通环境验证）| vsock（enclave 环境验证）
+enclave:
+  mode: tcp                       # 传输方式：tcp | vsock
+  tcp_host: 127.0.0.1             # host->enclave TCP：enclave 地址
+  tcp_port: "50051"               # host->enclave TCP：enclave 端口
+  vsock_cid: 4                    # host->enclave vsock：enclave CID
+  vsock_port: 50051               # host->enclave vsock：enclave 端口
+  server_tcp_host: 0.0.0.0        # enclave_server TCP：监听 host（供 enclave 回连）
+  server_tcp_port: 5005           # enclave_server TCP：监听端口
+  server_vsock_port: 5005         # enclave_server vsock：监听端口
+
+# 分片路由配置：tee-host 收到 enclave 的状态查询时，按 addr 路由到对应分片 rpc_server
+# 默认按 Addr2Shard（地址末 8 hex 字符 mod shard_num）划分，与 sharding-blockchain 一致；
+# 可选 partition_file 加载显式 addr->shardID 的 JSON 映射覆盖默认划分。
+sharding:
+  shard_num: 4                          # 分片总数（与 sharding-blockchain/ipTable.json 默认 4 分片一致）
+  shard_endpoints:                      # shardID -> 分片 rpc_server 地址（"ip:port"）；链侧每分片 node0 监听 12886+shardID
+    - "127.0.0.1:12886"                 # shard 0, node0
+    - "127.0.0.1:12887"                 # shard 1, node0
+    - "127.0.0.1:12888"                 # shard 2, node0
+    - "127.0.0.1:12889"                 # shard 3, node0
+  partition_file: ""                    # 可选：addr->shardID 的 JSON 文件路径，留空则纯按 Addr2Shard 划分

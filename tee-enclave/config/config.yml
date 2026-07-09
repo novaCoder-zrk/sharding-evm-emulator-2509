@@ -1,0 +1,12 @@
+# tee-enclave 服务端传输配置
+# mode: tcp（普通环境验证）| vsock（enclave 环境验证）
+# 同一个 mode 同时驱动：自身 PutTx 监听 + enclave→host 取状态后端
+mode: tcp                       # 传输方式：tcp | vsock
+tcp_listen: "0.0.0.0:50051"     # 自身 PutTx：mode=tcp 时监听地址
+vsock_port: 50051               # 自身 PutTx：mode=vsock 时监听端口
+
+# enclave → host（tee-host 的 enclave_server）取状态的对端地址
+host_tcp: "127.0.0.1:5005"      # mode=tcp：host 的 enclave_server 地址（= tee-host enclave.server_tcp_port）
+host_vsock_cid: 4               # mode=vsock：host 的 vsock CID
+host_vsock_port: 5005           # mode=vsock：host 的 enclave_server vsock 端口（= tee-host enclave.server_vsock_port）
+

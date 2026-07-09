@@ -31,6 +31,7 @@ import (
 	"github.com/ethereum/go-ethereum/trie/trienode"
 	"github.com/holiman/uint256"
 	"github.com/ethereum/go-ethereum/core/request"
+	"github.com/ethereum/go-ethereum/core/rwset"
 )
 
 type Storage map[common.Hash]common.Hash
@@ -161,11 +162,20 @@ func (s *stateObject) GetState(key common.Hash) common.Hash {
 // getState retrieves a value associated with the given storage key, along with
 // its original value.
 func (s *stateObject) getState(key common.Hash) (common.Hash, common.Hash) {
-	origin := s.GetCommittedState(key)
+	// 先查 dirtyStorage：命中 = 读到了本块先前 tx（或本 tx）写入的值。
 	value, dirty := s.dirtyStorage[key]
 	if dirty {
+		// 块级执行时 StateDB 跨 tx 持久，命中 dirty 多半是先前 tx 的写。若是先前 tx 写的，
+		// 记依赖供链上级联回滚（lastWriter==curIdx 表示本 tx 自写，不记依赖）。
+		rwset.RecordReadDep(s.address.Hex(), key.Hex())
+		// origin 仅供 journal。dirty 命中意味着该 key 已被写过：写入路径 SetState->getState->
+		// GetCommittedState 已把 origin 缓存进 originStorage（或落进 pendingStorage），故此处
+		// GetCommittedState 必命中缓存，不会走 remote 记录分支，不会与上面的 ReadDep 重复记入 ReadSet。
+		origin := s.GetCommittedState(key)
 		return value, origin
 	}
+	// 非 dirty：值即 origin，正常走 GetCommittedState（remote 读会记入 ReadSet，供链上校验）。
+	origin := s.GetCommittedState(key)
 	return origin, origin
 }
 
@@ -188,7 +198,7 @@ func (s *stateObject) GetCommittedState(key common.Hash) common.Hash {
 
 	start := time.Now()
 	// value, err := s.db.reader.Storage(s.address, key)
-	value, err := request.GetStateVsock(s.address.Hex(), key.Hex())
+	value, err := request.GetState(s.address.Hex(), key.Hex())
 	if err != nil {
 		s.db.setError(err)
 		return common.Hash{}
@@ -520,7 +530,7 @@ func (s *stateObject) Code() []byte {
 	// if err != nil {
 	// 	s.db.setError(fmt.Errorf("can't load code hash %x: %v", s.CodeHash(), err))
 	// }
-	code, err := request.GetCodeVsock(s.address.Hex())
+	code, err := request.GetCode(s.address.Hex())
 	if err != nil {
 		s.db.setError(fmt.Errorf("can't load code hash %x: %v", s.CodeHash(), err))
 	}
@@ -544,7 +554,7 @@ func (s *stateObject) CodeSize() int {
 	// TODO: change here get code
 	// request code
 	// size, err := s.db.reader.CodeSize(s.address, common.BytesToHash(s.CodeHash()))
-	code, err := request.GetCodeVsock(s.address.Hex())
+	code, err := request.GetCode(s.address.Hex())
 	size := len(code)
 	if err != nil {
 		s.db.setError(fmt.Errorf("can't load code size %x: %v", s.CodeHash(), err))

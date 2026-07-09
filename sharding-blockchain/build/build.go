@@ -4,6 +4,7 @@ import (
 	"blockEmulator/consensus_shard/pbft_all"
 	"blockEmulator/networks"
 	"blockEmulator/params"
+	"blockEmulator/rpc_server"
 	"blockEmulator/supervisor"
 	"log"
 	"time"
@@ -27,6 +28,7 @@ func initConfig(nid, nnm, sid, snm uint64) *params.ChainConfig {
 
 	params.NodesInShard = int(nnm)
 	params.ShardNum = int(snm)
+	params.ShardID = int(sid) // 供 SendBlockTxsToTee 填入 TxsRequest.shard_id，tee-host 据此回推 RWSetTx 到源分片
 
 	// init the network layer
 	networks.InitNetworkTools()
@@ -59,5 +61,21 @@ func BuildNewPbftNode(nid, nnm, sid, snm uint64) {
 
 	worker := pbft_all.NewPbftNode(sid, nid, initConfig(nid, nnm, sid, snm), "Relay")
 	go worker.TcpListen()
+
+	// 启动分片查询 rpc_server：仅每个分片的 node0 提供（状态经 PBFT 复制，副本一致）。
+	// 端口 = 12886 + shardID，与 tee-host config.yml 的 shard_endpoints 对齐。
+	// 必须在 worker.Propose()（阻塞）之前启动；GlobalChain 已在 NewPbftNode 内赋值。
+	if nid == 0 {
+		querySrv, err := rpc_server.NewRpcServer(12886 + int(sid))
+		if err != nil {
+			log.Panicf("new query rpc server (shard %d) failed: %v", sid, err)
+		}
+		go func() {
+			if err := querySrv.Start(); err != nil {
+				log.Panicf("query rpc server (shard %d) start failed: %v", sid, err)
+			}
+		}()
+	}
+
 	worker.Propose()
 }

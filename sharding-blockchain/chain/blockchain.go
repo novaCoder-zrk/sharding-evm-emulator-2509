@@ -62,6 +62,22 @@ func GetTxTreeRoot(txs []*core.Transaction) []byte {
 	return hash.Bytes()
 }
 
+// GetCSCTxTreeRoot computes the Merkle root of cross-shard contract transactions
+// (those marked SendTee=true, i.e., will be sent to TEE for execution)
+func GetCSCTxTreeRoot(txs []*core.Transaction) []byte {
+	csctxs := make(types.Transactions, 0)
+	for _, tx := range txs {
+		if tx.SendTee {
+			csctxs = append(csctxs, tx.RawTx)
+		}
+	}
+	if len(csctxs) == 0 {
+		return types.EmptyRootHash.Bytes()
+	}
+	hash := types.DeriveSha(csctxs, trie.NewStackTrie(nil))
+	return hash.Bytes()
+}
+
 // // Get bloom filter
 func GetBloomFilter(receipts types.Receipts) types.Bloom {
 	return types.MergeBloom(receipts)
@@ -113,13 +129,14 @@ func (bc *BlockChain) GenerateBlock(miner int32) *core.Block {
 	
 	bh.StateRoot = execRs.StateRoot
 	bh.TxRoot = GetTxTreeRoot(txs)
+	bh.CSCTxRoot = GetCSCTxTreeRoot(txs)
 	bh.Bloom = execRs.Bloom
 	bh.Miner = miner
 	b := core.NewBlock(bh, txs)
 
 	b.Hash = b.Header.Hash()
 
-	fmt.Println("Generated a new block, height = ", bh.Number, " with hash ", b.Hash, " tx root ", bh.TxRoot, " state root ", bh.StateRoot, " bloom ", bh.Bloom)
+	fmt.Println("Generated a new block, height = ", bh.Number, " with hash ", b.Hash, " tx root ", bh.TxRoot, " csctx root ", bh.CSCTxRoot, " state root ", bh.StateRoot, " bloom ", bh.Bloom)
 	return b
 }
 
@@ -135,10 +152,11 @@ func (bc *BlockChain) NewGenisisBlock() *core.Block {
 	bh.StateRoot = bc.Statedb.IntermediateRoot(false)
 	fmt.Println("genesis state root", bh.StateRoot.Hex())
 	bh.TxRoot = GetTxTreeRoot(body)
+	bh.CSCTxRoot = GetCSCTxTreeRoot(body)
 	bh.Bloom =  GetBloomFilter(receipts)
 	b := core.NewBlock(bh, body)
 	b.Hash = b.Header.Hash()
-	fmt.Println("Generated the genisis block, height = ", bh.Number, " with hash ", b.Hash, " tx root ", bh.TxRoot, " state root ", bh.StateRoot, " bloom ", bh.Bloom)
+	fmt.Println("Generated the genisis block, height = ", bh.Number, " with hash ", b.Hash, " tx root ", bh.TxRoot, " csctx root ", bh.CSCTxRoot, " state root ", bh.StateRoot, " bloom ", bh.Bloom)
 	return b
 }
 
@@ -261,7 +279,11 @@ func (bc *BlockChain) IsValidBlock(b *core.Block) error {
 	} else if string(GetTxTreeRoot(b.Body)) != string(b.Header.TxRoot) {
 		fmt.Println("the transaction root is wrong")
 		return errors.New("the transaction root is wrong")
-	}
+	} 
+	// else if string(GetCSCTxTreeRoot(b.Body)) != string(b.Header.CSCTxRoot) {
+	// 	fmt.Println("the CSCTx root is wrong")
+	// 	return errors.New("the CSCTx root is wrong")
+	// }
 	return nil
 }
 
@@ -278,6 +300,7 @@ func (bc *BlockChain) PrintBlockChain() string {
 		bc.CurrentBlock.Header.Number,
 		bc.CurrentBlock.Hash,
 		bc.CurrentBlock.Header.StateRoot,
+		bc.CurrentBlock.Header.CSCTxRoot,
 		bc.CurrentBlock.Header.Time,
 		// bc.triedb,
 		// len(bc.Txpool.RelayPool[1]),
@@ -301,24 +324,16 @@ func (bc *BlockChain) ApplyTransaction(txs []*core.Transaction, height uint64) (
 	gaspool.AddGas(bc.Env.GasLimit)
 
 	for i, t := range txs {
+		// RWSetTx 不走 EVM 执行：其 RawTx 为 nil（PutRWTx 只挂 RWSetTx），先取
+		// tx := t.RawTx 再 tx.Hash() 会 nil 解引用 panic。它也不在此推进 lock-then-commit
+		// 协议标志——状态机只由 HandleinCommit 主节点路径负责，否则主节点会在
+		// propose(ApplyTransaction) 与 commit(HandleinCommit) 双重推进。
+		if t.RWSetTx != nil {
+			continue
+		}
 		tx := t.RawTx
 		txIndex++
 		fmt.Println("applying tx ", i, " hash ", tx.Hash(), " from ", tx.From(), " to ", tx.To())
-		if t.RWSetTx != nil  {
-			switch {
-			case t.RelayedRW:
-				// do the lock action
-				t.RelayedRW = false
-				t.Locked = true
-			case t.Locked:
-				t.Locked = false
-				t.CommitRw = true
-			case t.CommitRw:
-				t.CommitRw = false
-			}
-			continue
-			// execute next tx
-		}
 		var(
 			senderIn = false 
 			receiverIn = false
@@ -360,7 +375,7 @@ func (bc *BlockChain) ApplyTransaction(txs []*core.Transaction, height uint64) (
 				if msgResult.Err == vm.ErrCrossShardCall ||  err != nil {
 					if msgResult.Err == vm.ErrCrossShardCall {
 						// modify the transaction type and send it to the TEE for execution
-						t.SendTee = true
+						t.SendTee = true // 将这个交易标记为 需要发送到TEE执行
 					}
 					bc.Statedb.RevertToSnapshot(snapshot)
 					fmt.Println("rejected tx", "index", i, "hash", tx.Hash(), "from", msg.From, "error", err)
@@ -438,7 +453,7 @@ func (bc *BlockChain) ApplyTransaction(txs []*core.Transaction, height uint64) (
 }
 
 
-func (bc *BlockChain) LockState(txHash string, addr string, key string, value string) bool {
+func (bc *BlockChain) LockState(txHash string, addr string, key string, value string, blockID string) bool {
 	a := common.HexToAddress(addr)
 	k := common.HexToHash(key)
 	v := common.HexToHash(value)
@@ -449,11 +464,21 @@ func (bc *BlockChain) LockState(txHash string, addr string, key string, value st
 		return false
 	}
 	hash := common.HexToHash(txHash)
-	if bc.Statedb.LockState(a, k, hash) {
+	if bc.Statedb.LockStateBlockAware(a, k, hash, blockID) {
 		// the state has been locked by this tx before
 		return true
 	}
 	return false
+}
+
+// LockStateForWrite 为写状态加锁，但不做值校验。
+// WriteSet.Value 是"新写入值"，若走 bc.LockState 会因 current != newValue 误判失败；
+// 读校验已由 ReadSet 覆盖（read-then-written 的 key 已在 ReadSet 校验过其读时值），
+// 盲写无期望值可比，故写锁只需 acquire 锁本身。Statedb.LockState 对同 owner 幂等。
+func (bc *BlockChain) LockStateForWrite(txHash string, addr string, key string, blockID string) bool {
+	a := common.HexToAddress(addr)
+	k := common.HexToHash(key)
+	return bc.Statedb.LockStateBlockAware(a, k, common.HexToHash(txHash), blockID)
 }
 
 func (bc *BlockChain) UnLockState(txHash string, addr string, key string) {
@@ -484,4 +509,26 @@ func (bc *BlockChain) WriteAccount(addr string, nonce uint64, balance string) {
 
 	bc.Statedb.SetNonce(a, nonce, tracing.NonceChangeAuthorization)
 	bc.Statedb.SetBalance(a, uint256Bal, tracing.BalanceChangeTransfer)
+}
+
+// WriteStateIfNewer 仅当 txIdx > 该 state 已落值 TxIdx 时才落值（lastApplied 跳过陈旧写）。
+// 供 CommitRw 落 WriteSet：同块多写者按执行序覆盖，最终值=最后已提交写者。
+func (bc *BlockChain) WriteStateIfNewer(addr string, key string, value string, txIdx int) bool {
+	a := common.HexToAddress(addr)
+	k := common.HexToHash(key)
+	v := common.HexToHash(value)
+	return bc.Statedb.WriteStateIfNewer(a, k, v, txIdx)
+}
+
+// WriteAccountIfNewer 同 WriteStateIfNewer，针对 account（balance/nonce）。
+func (bc *BlockChain) WriteAccountIfNewer(addr string, nonce uint64, balance string, txIdx int, blockID string) bool {
+	a := common.HexToAddress(addr)
+	bal := new(big.Int)
+	bal, success := bal.SetString(balance, 10)
+	if !success {
+		return false
+	}
+	uint256Bal := new(uint256.Int)
+	uint256Bal.SetBytes(bal.Bytes())
+	return bc.Statedb.WriteAccountIfNewer(a, nonce, uint256Bal, txIdx, blockID)
 }

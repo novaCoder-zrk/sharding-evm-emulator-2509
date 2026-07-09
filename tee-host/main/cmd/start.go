@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"tee-host/module/conf"
+	"tee-host/module/partition"
 	"tee-host/module/server/chain_server"
 	"tee-host/module/server/enclave_server"
 	"fmt"
@@ -40,6 +41,10 @@ func StartCMD() *cobra.Command {
 
 func mainStart() {
 	cliLog = logger.GetLogger("[START]")
+
+	// 按配置初始化分片路由表（address -> shard rpc_server）。
+	// 默认按 Addr2Shard 划分；若配置了 partition_file 则加载显式映射覆盖。
+	initPartition()
 
 	chainServer, err := chain_server.NewRpcServer()
 	if err != nil {
@@ -110,6 +115,27 @@ func initLocalConfig(cmd *cobra.Command) {
 	}
 }
 
+// initPartition 按配置初始化全局分片路由表 partition.GlobalMap。
+// 默认按 Addr2Shard（地址末 8 hex mod shard_num）划分；若配置了 sharding.partition_file
+// 则加载显式 addr->shardID 映射覆盖默认划分。
+func initPartition() {
+	sc := conf.Config.ShardingConfig
+	if sc == nil {
+		cliLog.Warnf("sharding config missing, partition map left empty")
+		return
+	}
+	partition.GlobalMap.SetShards(sc.ShardNum, sc.ShardEndpoints)
+	cliLog.Infof("partition map set: shard_num=%d endpoints=%v", sc.ShardNum, sc.ShardEndpoints)
+
+	if sc.PartitionFile != "" {
+		if err := partition.GlobalMap.LoadFromFile(sc.PartitionFile); err != nil {
+			cliLog.Errorf("load partition file %s failed: %s", sc.PartitionFile, err.Error())
+		} else {
+			cliLog.Infof("partition overrides loaded from %s", sc.PartitionFile)
+		}
+	}
+}
+
 func handleExitSignal(exitC chan<- error) {
 	signalChan := make(chan os.Signal, 1)
 	signal.Notify(signalChan, syscall.SIGTERM, os.Interrupt, syscall.SIGINT)
@@ -127,5 +153,5 @@ func logo() string {
 	fragment := "================================================================================================="
 
 	return fmt.Sprintf("\n%s\n%s%s\n%s\n%s\n%s\n%s\n", fragment, s, fragment,
-		conf.CurrentBranch, conf.CurrentCommit, conf.BuildTime)
+		fragment, conf.CurrentBranch, conf.CurrentCommit, conf.BuildTime)
 }

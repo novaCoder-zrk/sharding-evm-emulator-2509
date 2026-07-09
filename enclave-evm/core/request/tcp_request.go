@@ -1,58 +1,67 @@
 package request
 
-
+// TcpBackend 经普通 TCP 连接 tee-host 的 enclave_server 读取状态（普通环境验证用）。
 import (
 	"context"
-	"fmt"
-	"tee-host/module/pb-enclave-host-go/api"
-	rpc_common "tee-host/module/pb-enclave-host-go/common" 
-	"github.com/ethereum/go-ethereum/core/types"
+
 	"google.golang.org/grpc"
-	"github.com/holiman/uint256"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
+
+	"tee-host/module/pb-enclave-host-go/api"
+	rpc_common "tee-host/module/pb-enclave-host-go/common"
 )
 
+// TcpBackend 经 TCP 连接 tee-host 的 enclave_server。
+// Addr 为 host 侧 enclave_server 地址，如 "127.0.0.1:5005"
+// （注意是 tee-host 的 enclave.server_tcp_port，并非 enclave 自身的 50051）。
+type TcpBackend struct {
+	Addr string
+}
 
-func GetStateAccountTcp(addr string) (*types.StateAccount, error){
+func (b *TcpBackend) conn() (*grpc.ClientConn, error) {
+	return grpc.Dial(b.Addr, grpc.WithInsecure())
+}
 
-	address := "localhost:50051" // connect with enclave server
-
-	conn, err := grpc.Dial(address, grpc.WithInsecure())  
+func (b *TcpBackend) GetStateAccount(addr string) (*types.StateAccount, error) {
+	conn, err := b.conn()
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
 
-	client := api.NewRpcClient(conn)
-
-
-	request := &rpc_common.GetAccountRequest{
-		AddrHex: addr,
-	}
-
-	resp, err := client.GetAccount(context.Background(), request)
+	resp, err := api.NewRpcClient(conn).GetAccount(context.Background(), &rpc_common.GetAccountRequest{AddrHex: addr})
 	if err != nil {
 		return nil, err
 	}
-	respAccount := resp.GetAccount()
+	return accountFromResp(resp.GetAccount())
+}
 
-	balStr := respAccount.GetBalance() // string
-	bigBal, ok := new(big.Int).SetString(balStr, 10)
-	if !ok {
-		return nil, fmt.Errorf("SetString: error")
+func (b *TcpBackend) GetState(addr, key string) (common.Hash, error) {
+	conn, err := b.conn()
+	if err != nil {
+		return common.Hash{}, err
 	}
+	defer conn.Close()
 
-	bal256 := new(uint256.Int)
-	bal256.SetFromBig(bigBal)
-	// common.HexToHash(respAccount.GetRootHash())
-	stateAccount := &types.StateAccount{
-			Nonce:    uint64(respAccount.GetNonce()),
-			Balance:  bal256,
-			Root:     common.HexToHash(respAccount.GetRootHash()),
-			CodeHash: respAccount.GetCodeHash(),
+	resp, err := api.NewRpcClient(conn).GetState(context.Background(), &rpc_common.GetStateRequest{AddrHex: addr, KeyHex: key})
+	if err != nil {
+		return common.Hash{}, err
 	}
+	return common.HexToHash(resp.GetStateHex()), nil
+}
 
-	return stateAccount, nil
+func (b *TcpBackend) GetCode(addr string) ([]byte, error) {
+	conn, err := b.conn()
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+
+	resp, err := api.NewRpcClient(conn).GetCode(context.Background(), &rpc_common.GetCodeRequest{AddrHex: addr})
+	if err != nil {
+		return nil, err
+	}
+	return resp.GetCode(), nil
 }

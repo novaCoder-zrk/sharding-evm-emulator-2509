@@ -2,15 +2,14 @@ package chain_handler
 
 import (
 	"context"
+	"tee-host/module/block_pool"
 	"tee-host/module/pb-go/common"
 	"fmt"
 	"net"
-	"tee-host/txpool"
 
 	"chainmaker.org/chainmaker/logger/v2"
 	"google.golang.org/grpc/peer"
 )
-
 
 // Handler handler结构体
 type Handler struct {
@@ -38,21 +37,7 @@ func (h *Handler) printRequest(ctx context.Context, method, request string) {
 	h.log.Infof("[%s]: |%s|%s", method, addr, request)
 }
 
-
-// 修改 GetEncryptedFile 函数
-// func (h *Handler) GetEncryptedFile(ctx context.Context, req *common.GetEncryptedFileRequest) (*common.GetEncryptedFileResponse, error) {
-// 	h.printRequest(ctx, "GetEncryptedFile", fmt.Sprintf("%+v", req))
-
-
-// 	return &common.GetEncryptedFileResponse{
-// 		GetResult:    true,
-// 		FileData:     []byte("This is a dummy encrypted file content."),
-// 		EncryptedKey: []byte("DummyEncryptedKey"),
-// 	}, nil
-// }
-
 func (h *Handler) AddNum(ctx context.Context, req *common.AddNumRequest) (*common.AddNumResponse, error) {
-	// for debug and test
 	h.printRequest(ctx, "AddNum", fmt.Sprintf("%+v", req))
 
 	num1 := req.Num1
@@ -66,27 +51,34 @@ func (h *Handler) AddNum(ctx context.Context, req *common.AddNumRequest) (*commo
 	}, nil
 }
 
+// SendTxs 接收一个区块中所有需要 TEE 执行的跨分片合约交易
+// 将区块任务提交到 BlockPool 后立即返回，不阻塞调用方。
+// RWSetTx 由 BlockPool worker 异步处理完毕后通过 PutRWTx 推回分片。
 func (h *Handler) SendTxs(ctx context.Context, req *common.TxsRequest) (*common.TxsResponse, error) {
-	h.printRequest(ctx, "SendTxs", fmt.Sprintf("%+v", req))
+	h.printRequest(ctx, "SendTxs", fmt.Sprintf("blockNumber=%d, csctxRoot=%x, txCount=%d",
+		req.BlockNumber, req.CsctxRoot, len(req.TxsRlp)))
 
-	//var transactions []*types.Transaction
-	receiveCnt := 0
-    for _, txData := range req.GetTxsRlp() {
-		tx := txpool.TxData{Data: txData}
-		err := txpool.GlobalTxPool.Enqueue(tx)
-		if err != nil {
-			h.log.Errorf("Enqueue tx failed: %v", err)
-			return &common.TxsResponse{
-				Success: false,
-				ReceiveCnt: int64(receiveCnt),
-			}, nil
-		}
-		receiveCnt++
-		h.log.Infof("Enqueued tx %d: %x", receiveCnt, txData)
-    }
+	if len(req.TxsRlp) == 0 {
+		return &common.TxsResponse{
+			Success:    true,
+			ReceiveCnt: 0,
+		}, nil
+	}
+
+	// 提交到区块池，后台异步处理
+	task := &block_pool.BlockTask{
+		BlockNumber:   req.BlockNumber,
+		CsctxRoot:     req.CsctxRoot,
+		TxsRlp:        req.TxsRlp,
+		SourceShardID: int(req.ShardId), // 源分片 ID，PutRWTx 据此回推 RWSetTx 到源分片
+	}
+	block_pool.GlobalBlockPool.Submit(task)
+
+	h.log.Infof("Block %d: %d CSCTxs submitted to block pool",
+		req.BlockNumber, len(req.TxsRlp))
 
 	return &common.TxsResponse{
-		Success: true,
-		ReceiveCnt: int64(receiveCnt),
+		Success:    true,
+		ReceiveCnt: int64(len(req.TxsRlp)),
 	}, nil
 }

@@ -10,13 +10,12 @@ package enclave_server
 import (
 	"context"
 	"fmt"
-	//"net"
+	"net"
 	"github.com/mdlayher/vsock"
 
 	"chainmaker.org/chainmaker/logger/v2"
 	grpc_middleware "github.com/grpc-ecosystem/go-grpc-middleware"
 	"google.golang.org/grpc"
-
 
 	"tee-host/module/conf"
 	"tee-host/module/handler/enclave_handler"
@@ -49,7 +48,7 @@ func NewRpcServer() (*RPCServer, error) {
 	rpcConfig := conf.Config.RpcConfig
 	grpcServer, err := newGrpc(rpcConfig)
 	if err != nil {
-		return nil, fmt.Errorf("new grpc server failed, %s", err.Error())
+		return nil, fmt.Errorf("new grpc server failed: %s", err.Error())
 	}
 
 	return &RPCServer{
@@ -79,6 +78,7 @@ func newGrpc(rpcConfig *conf.RpcConfig) (*grpc.Server, error) {
 }
 
 // Start - start RPCServer
+// 监听方式由配置文件 config.yml 的 enclave 段决定：tcp（普通环境）| vsock（enclave 环境）。
 func (s *RPCServer) Start() error {
 	var (
 		err error
@@ -88,25 +88,36 @@ func (s *RPCServer) Start() error {
 	s.isShutdown = false
 
 	if err = s.RegisterHandler(); err != nil {
-		return fmt.Errorf("register handler failed, %s", err.Error())
+		return fmt.Errorf("register handler failed: %s", err.Error())
 	}
 
-    const port = 5005
-
-	listener, err := vsock.Listen(port, nil)
-	fmt.Println("rpc server starting listen on vsock port", port)
-	if err != nil {
-		return fmt.Errorf("failed to listen on vsock port %d: %v", port, err)
+	ec := conf.Config.EnclaveConfig
+	var listener net.Listener
+	switch ec.Mode {
+	case "vsock":
+		listener, err = vsock.Listen(ec.ServerVsockPort, nil)
+		if err != nil {
+			return fmt.Errorf("failed to listen on vsock port %d: %v", ec.ServerVsockPort, err)
+		}
+		fmt.Println("enclave_server starting listen on vsock port", ec.ServerVsockPort)
+		s.log.Infof("gRPC server listening on vsock port %d", ec.ServerVsockPort)
+	default: // tcp
+		endPoint := fmt.Sprintf("%s:%d", ec.ServerTcpHost, ec.ServerTcpPort)
+		listener, err = net.Listen("tcp", endPoint)
+		if err != nil {
+			return fmt.Errorf("failed to listen on tcp %s: %v", endPoint, err)
+		}
+		fmt.Println("enclave_server starting listen on tcp", endPoint)
+		s.log.Infof("gRPC server listening on tcp %s", endPoint)
 	}
 
 	go func() {
 		err = s.grpcServer.Serve(listener)
 		if err != nil {
-			s.log.Errorf("gRPC Serve failed, %s", err.Error())
+			s.log.Errorf("gRPC Serve failed: %s", err.Error())
 		}
 	}()
 
-	s.log.Infof("gRPC server listening on vsock port %d", port)
 	return nil
 }
 

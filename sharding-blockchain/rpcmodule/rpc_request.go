@@ -36,15 +36,19 @@ func TestRpc() {
 	fmt.Printf("Response from AddNum: %v\n", resp)
 }
 
-
-func SendTxsToTee(txs []*types.Transaction) {
+// SendBlockTxsToTee 将整个区块中需要跨分片执行的交易（CSCTxs）发送到 TEE Host
+// blockNumber: 区块高度
+// csctxRoot: CSCTx Merkle Root
+// txs: 需要发送到 TEE 执行的跨分片合约交易
+// 提交后立即返回（异步处理），RWSetTx 由 tee-host 通过 PutRWTx 推回分片
+func SendBlockTxsToTee(blockNumber uint64, csctxRoot []byte, txs []*types.Transaction) {
 	if len(txs) == 0 {
 		return
 	}
 
 	address := params.RpcEndPoint
 
-	conn, err := grpc.Dial(address, grpc.WithInsecure())  
+	conn, err := grpc.Dial(address, grpc.WithInsecure())
 	if err != nil {
 		log.Fatalf("Failed to connect: %v", err)
 	}
@@ -63,7 +67,10 @@ func SendTxsToTee(txs []*types.Transaction) {
 	}
 
 	request := &common.TxsRequest{
-		TxsRlp: txrlp,
+		TxsRlp:      txrlp,
+		BlockNumber: blockNumber,
+		CsctxRoot:   csctxRoot,
+		ShardId:     int64(params.ShardID), // 源分片 ID，tee-host 据此把 RWSetTx 经 PutRWTx 回推到本分片
 	}
 
 	resp, err := client.SendTxs(context.Background(), request)
@@ -71,5 +78,6 @@ func SendTxsToTee(txs []*types.Transaction) {
 		log.Fatalf("Error calling SendTxs: %v", err)
 	}
 
-	fmt.Printf("Response from SendTxs: %v\n", resp)
+	fmt.Printf("Block %d: %d CSCTxs submitted to tee-host, accepted=%v\n",
+		blockNumber, len(txs), resp.Success)
 }

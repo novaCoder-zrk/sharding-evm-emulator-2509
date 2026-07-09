@@ -2,6 +2,7 @@
 package pbft_all
 
 import (
+	"blockEmulator/chain"
 	"blockEmulator/core"
 	"blockEmulator/message"
 	"blockEmulator/networks"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/core/types"
+	tee_types "tee-host/module/types"
 )
 
 // simple implementation of pbftHandleModule interface ...
@@ -81,24 +83,30 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 
 		teeTxs := make([]*types.Transaction, 0)
 		for _, tx := range block.Body {
-			ssid := rphm.pbftNode.CurChain.Get_PartitionMap(tx.Sender)
-			rsid := rphm.pbftNode.CurChain.Get_PartitionMap(tx.Recipient)
-			if !tx.Relayed && ssid != rphm.pbftNode.ShardID {
-				log.Panic("incorrect tx")
-			}
-			if tx.Relayed && rsid != rphm.pbftNode.ShardID {
-				log.Panic("incorrect tx")
-			}
-			if rsid != rphm.pbftNode.ShardID {
-				// transactions to be relayed
-				relay1Txs = append(relay1Txs, tx)
-				tx.Relayed = true
-				rphm.pbftNode.CurChain.Txpool.AddRelayTx(tx, rsid)
-			} else {
-				if tx.Relayed {
-					relay2Txs = append(relay2Txs, tx)
+			// RWSetTx 走 lock-then-commit 协议（见下方 switch），不参与普通/跨分片的 ssid/rsid
+			// 中继分类：其 Sender/Recipient 为空（PutRWTx 不填），Get_PartitionMap("") 会触发
+			// Addr2Shard("") -> ParseUint panic；其路由靠 RWSendShard/RWRecvShard + 每 state 的分区。
+			// SendTee 对 RWSetTx 无意义（RawTx 为 nil），但其 SendTee=false，下方 SendTee 分支自然跳过。
+			if tx.RWSetTx == nil {
+				ssid := rphm.pbftNode.CurChain.Get_PartitionMap(tx.Sender)
+				rsid := rphm.pbftNode.CurChain.Get_PartitionMap(tx.Recipient)
+				if !tx.Relayed && ssid != rphm.pbftNode.ShardID {
+					log.Panic("incorrect tx")
+				}
+				if tx.Relayed && rsid != rphm.pbftNode.ShardID {
+					log.Panic("incorrect tx")
+				}
+				if rsid != rphm.pbftNode.ShardID {
+					// transactions to be relayed
+					relay1Txs = append(relay1Txs, tx)
+					tx.Relayed = true
+					rphm.pbftNode.CurChain.Txpool.AddRelayTx(tx, rsid)
 				} else {
-					interShardTxs = append(interShardTxs, tx)
+					if tx.Relayed {
+						relay2Txs = append(relay2Txs, tx)
+					} else {
+						interShardTxs = append(interShardTxs, tx)
+					}
 				}
 			}
 			
@@ -115,16 +123,18 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 						if (rphm.pbftNode.CurChain.Get_PartitionMap(rs.Addr) != rphm.pbftNode.ShardID) {
 							continue // only lock the states in the current shard
 						}
-						if !rphm.pbftNode.CurChain.LockState(string(tx.TxHash), rs.Addr, rs.Key, rs.Value){
+						if !rphm.pbftNode.CurChain.LockState(string(tx.TxHash), rs.Addr, rs.Key, rs.Value, tx.RWSetTx.BlockID) {
 							lockresult = "failed"
 						}
 					}
 
-					for _, ws := range tx.RWSetTx.ReadSet  {
-						if (rphm.pbftNode.CurChain.Get_PartitionMap(ws.Addr) != rphm.pbftNode.ShardID) {
+					for _, ws := range tx.RWSetTx.WriteSet {
+						if rphm.pbftNode.CurChain.Get_PartitionMap(ws.Addr) != rphm.pbftNode.ShardID {
 							continue // only lock the states in the current shard
 						}
-						if !rphm.pbftNode.CurChain.LockState(string(tx.TxHash), ws.Addr, ws.Key, ws.Value){
+						// 写锁不做值校验：WriteSet.Value 是新写入值，bc.LockState 会因 current!=newValue
+						// 误判失败；读校验已由 ReadSet 覆盖，盲写无期望值可比，锁住即可。
+						if !rphm.pbftNode.CurChain.LockStateForWrite(string(tx.TxHash), ws.Addr, ws.Key, tx.RWSetTx.BlockID) {
 							lockresult = "failed"
 						}
 					}
@@ -138,28 +148,23 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 					rphm.pbftNode.CurChain.Txpool.AddRelayTx(tx, originSender)
 				case tx.Locked:
 					tx.Locked = false
-					status := rphm.pbftNode.CurChain.Txpool.TryCommit(string(tx.TxHash), tx.RWSendShard, tx.LockResult)
-					if status == "commited" || status == "failed" {
+					txHash := string(tx.TxHash)
+					prev := rphm.pbftNode.CurChain.Txpool.GetCrossStatus(txHash)
+					status := rphm.pbftNode.CurChain.Txpool.TryCommit(txHash, tx.RWSendShard, tx.LockResult)
+					// 仅在"新转入终态"时扇出（避免迟到回复重复扇出），并唤醒依赖本 tx 的后续（级联）
+					if (status == "commited" || status == "reverted") && prev != status {
 						if status == "commited" {
 							tx.CommitRw = true
-
-						}else if status == "failed" {
+						} else {
 							tx.RevertRW = true
-							// need to revert the tx in the target shard
 						}
-						// send back to the target shard
-						targetShards := map[uint64]bool{}
-						for _, account :=range tx.RWSetTx.Accounts{	
-							shardid := rphm.pbftNode.CurChain.Get_PartitionMap(account.Addr)
-							targetShards[shardid] = true
-						}
-						// send to target shards
+						targetShards := rphm.collectTargetShards(tx.RWSetTx)
 						for shardid := range targetShards {
 							tx.RWSendShard = rphm.pbftNode.CurChain.ChainConfig.ShardID
 							tx.RWRecvShard = shardid
 							rphm.pbftNode.CurChain.Txpool.AddRelayTx(tx, shardid)
-
 						}
+						rphm.wakeDependents(txHash)
 					}
 
 				case tx.CommitRw:
@@ -171,19 +176,13 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 						rphm.pbftNode.CurChain.UnLockState(string(tx.TxHash), rs.Addr, rs.Key)
 					}
 
-					for _, ws := range tx.RWSetTx.WriteSet  {
-						if (rphm.pbftNode.CurChain.Get_PartitionMap(ws.Addr) != rphm.pbftNode.ShardID) {
+					for _, ws := range tx.RWSetTx.WriteSet {
+						if rphm.pbftNode.CurChain.Get_PartitionMap(ws.Addr) != rphm.pbftNode.ShardID {
 							continue // only lock the states in the current shard
 						}
+						// 先落值（lastApplied 跳过陈旧写），后解锁：避免解锁后跨块 tx 插入再落本 tx 的写
+						rphm.pbftNode.CurChain.WriteStateIfNewer(ws.Addr, ws.Key, ws.Value, tx.RWSetTx.TxIdx)
 						rphm.pbftNode.CurChain.UnLockState(string(tx.TxHash), ws.Addr, ws.Key)
-					}
-
-					for _, ws := range tx.RWSetTx.WriteSet  {
-						if (rphm.pbftNode.CurChain.Get_PartitionMap(ws.Addr) != rphm.pbftNode.ShardID) {
-							continue // only lock the states in the current shard
-						}
-						// update the state value
-						rphm.pbftNode.CurChain.WriteState(ws.Addr, ws.Key, ws.Value)
 					}
 
 					// todo write account
@@ -191,7 +190,7 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 						if (rphm.pbftNode.CurChain.Get_PartitionMap(account.Addr) != rphm.pbftNode.ShardID) {
 							continue // only lock the states in the current shard
 						}
-						rphm.pbftNode.CurChain.WriteAccount(account.Addr, account.Nonce, account.Balance)
+						rphm.pbftNode.CurChain.WriteAccountIfNewer(account.Addr, account.Nonce, account.Balance, tx.RWSetTx.TxIdx, tx.RWSetTx.BlockID)
 					}
 				case tx.RevertRW:
 					// do the unlock action
@@ -203,8 +202,8 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 					
 					}
 
-					for _, ws := range tx.RWSetTx.ReadSet  {
-						if (rphm.pbftNode.CurChain.Get_PartitionMap(ws.Addr) != rphm.pbftNode.ShardID) {
+					for _, ws := range tx.RWSetTx.WriteSet {
+						if rphm.pbftNode.CurChain.Get_PartitionMap(ws.Addr) != rphm.pbftNode.ShardID {
 							continue // only lock the states in the current shard
 						}
 						rphm.pbftNode.CurChain.UnLockState(string(tx.TxHash), ws.Addr, ws.Key)
@@ -215,14 +214,25 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 					// newly received RWSetTx
 					// need to send RWSetTx to excution
 					tx.RelayedRW = true
-					// need to send to multiple shards
-					targetShards := map[uint64]bool{}
-					for _, account :=range tx.RWSetTx.Accounts{	
-						shardid := rphm.pbftNode.CurChain.Get_PartitionMap(account.Addr)
-						targetShards[shardid] = true
-					}
+					// need to send to multiple shards（覆盖 Accounts+ReadSet+WriteSet 涉及的分片）
+					targetShards := rphm.collectTargetShards(tx.RWSetTx)
 					// send to target shards
 					txHash := string(tx.TxHash)
+					// 预置计数分母前先确保内层 map 存在，否则下方 Locked[txHash][shardid]=false 会 nil-map panic
+					rphm.pbftNode.CurChain.Txpool.GetLocked()
+					if rphm.pbftNode.CurChain.Txpool.Locked[txHash] == nil {
+						rphm.pbftNode.CurChain.Txpool.Locked[txHash] = make(map[uint64]bool)
+					}
+					// 机制3：登记到 registry 供 TryCommit 查 Deps，并建 DepReverse 供前序提交/回滚时唤醒后续
+					rphm.pbftNode.CurChain.Txpool.RWTxRegistry[txHash] = tx
+					for _, dep := range tx.RWSetTx.Deps {
+						depHash := string(dep)
+						if rphm.pbftNode.CurChain.Txpool.DepReverse[depHash] == nil {
+							rphm.pbftNode.CurChain.Txpool.DepReverse[depHash] = make(map[string]bool)
+						}
+						rphm.pbftNode.CurChain.Txpool.DepReverse[depHash][txHash] = true
+					}
+					rphm.pbftNode.CurChain.Txpool.GetUnlocked()
 					for shardid := range targetShards {
 						tx.RWSendShard = rphm.pbftNode.CurChain.ChainConfig.ShardID
 						tx.RWRecvShard = shardid
@@ -248,7 +258,9 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 		// } else {
 		rphm.pbftNode.RelayMsgSend()
 		
-		rpcmodule.SendTxsToTee(teeTxs)
+		csctxRoot := chain.GetCSCTxTreeRoot(block.Body)
+		// 异步提交到 tee-host，RWSetTx 由 tee-host 通过 PutRWTx 异步推回分片
+		rpcmodule.SendBlockTxsToTee(block.Header.Number, csctxRoot, teeTxs)
 		// send txs excuted in this block to the listener
 		// add more message to measure more metrics
 		bim := message.BlockInfoMsg{
@@ -327,4 +339,69 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleforSequentialRequest(som *message.
 		rphm.pbftNode.CurChain.PrintBlockChain()
 	}
 	return true
+}
+
+// collectTargetShards 汇总一笔 RWSetTx 涉及的所有分片：Accounts ∪ ReadSet ∪ WriteSet 的 addr。
+// default 扇出锁请求时据此预置 Locked[txHash][shardid]=false（计数分母），
+// case Locked 据此扇出 CommitRw/RevertRW。必须覆盖 ReadSet/WriteSet 的 addr，否则只经读写集
+// 触及、无 Account 条目的分片收不到锁请求/提交通知，导致锁覆盖不全、TryCommit 误判 commited、锁泄漏。
+func (rphm *RawRelayPbftExtraHandleMod) collectTargetShards(rw *tee_types.RWSetTx) map[uint64]bool {
+	ts := map[uint64]bool{}
+	add := func(addr string) {
+		ts[rphm.pbftNode.CurChain.Get_PartitionMap(addr)] = true
+	}
+	for _, a := range rw.Accounts {
+		add(a.Addr)
+	}
+	for _, s := range rw.ReadSet {
+		add(s.Addr)
+	}
+	for _, s := range rw.WriteSet {
+		add(s.Addr)
+	}
+	return ts
+}
+
+// wakeDependents 在 txHash 转入终态（commited/reverted）后，唤醒依赖它的后续 tx：
+// 逐个 recheck，新转入终态者扇出 CommitRw/RevertRW 并继续唤醒其后续（传递级联）。
+// 用 worklist + visited 防重复/防环。
+func (rphm *RawRelayPbftExtraHandleMod) wakeDependents(txHash string) {
+	worklist := rphm.pbftNode.CurChain.Txpool.DependentsOf(txHash)
+	visited := map[string]bool{}
+	for len(worklist) > 0 {
+		y := worklist[0]
+		worklist = worklist[1:]
+		if visited[y] {
+			continue
+		}
+		visited[y] = true
+		prev := rphm.pbftNode.CurChain.Txpool.GetCrossStatus(y)
+		status := rphm.pbftNode.CurChain.Txpool.RecheckCommit(y)
+		if (status == "commited" || status == "reverted") && prev != status {
+			// 新转入终态：扇出（用 registry 里登记的 tx 对象），并继续唤醒依赖 y 的后续
+			rphm.fanOutTerminal(y, status)
+			worklist = append(worklist, rphm.pbftNode.CurChain.Txpool.DependentsOf(y)...)
+		}
+	}
+}
+
+// fanOutTerminal 把 registry 中登记的 tx 对象置为 CommitRw/RevertRW 并扇出到其各目标分片。
+// 用于 wakeDependents：被唤醒的后续 tx 不在当前 block.Body 里，需从 registry 取其对象来扇出。
+func (rphm *RawRelayPbftExtraHandleMod) fanOutTerminal(txHash string, status string) {
+	rphm.pbftNode.CurChain.Txpool.GetLocked()
+	yTx := rphm.pbftNode.CurChain.Txpool.RWTxRegistry[txHash]
+	rphm.pbftNode.CurChain.Txpool.GetUnlocked()
+	if yTx == nil || yTx.RWSetTx == nil {
+		return
+	}
+	yTx.RelayedRW = false
+	yTx.Locked = false
+	yTx.CommitRw = (status == "commited")
+	yTx.RevertRW = (status == "reverted")
+	targetShards := rphm.collectTargetShards(yTx.RWSetTx)
+	for shardid := range targetShards {
+		yTx.RWSendShard = rphm.pbftNode.CurChain.ChainConfig.ShardID
+		yTx.RWRecvShard = shardid
+		rphm.pbftNode.CurChain.Txpool.AddRelayTx(yTx, shardid)
+	}
 }

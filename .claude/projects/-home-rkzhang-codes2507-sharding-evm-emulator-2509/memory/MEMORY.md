@@ -1,0 +1,1 @@
+- [Lock-then-commit fix plan](lock-then-commit-fix-plan.md) - phased plan + progress for RWSetTx cross-shard protocol fixes; Phase 0 done

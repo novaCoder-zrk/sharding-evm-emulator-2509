@@ -10,8 +10,9 @@ package server
 import (
 	"context"
 	"fmt"
-	//"net"
+	"net"
 	"github.com/mdlayher/vsock"
+	"tee-enclave/conf"
 	"tee-enclave/handler"
 
 	"chainmaker.org/chainmaker/logger/v2"
@@ -45,7 +46,7 @@ func NewRpcServer() (*RPCServer, error) {
 	rpcLog = logger.GetLogger("tee-host")
 	grpcServer, err := newGrpc()
 	if err != nil {
-		return nil, fmt.Errorf("new grpc server failed, %s", err.Error())
+		return nil, fmt.Errorf("new grpc server failed: %s", err.Error())
 	}
 
 	return &RPCServer{
@@ -74,6 +75,7 @@ func newGrpc() (*grpc.Server, error) {
 }
 
 // Start - start RPCServer
+// 监听方式由配置文件 config/config.yml 决定：tcp（普通环境）| vsock（enclave 环境）。
 func (s *RPCServer) Start() error {
 	var (
 		err error
@@ -83,25 +85,35 @@ func (s *RPCServer) Start() error {
 	s.isShutdown = false
 
 	if err = s.RegisterHandler(); err != nil {
-		return fmt.Errorf("register handler failed, %s", err.Error())
+		return fmt.Errorf("register handler failed: %s", err.Error())
 	}
 
-    const port = 50051
-
-	listener, err := vsock.Listen(port, nil)
-	fmt.Println("rpc server starting listen on vsock port", port)
-	if err != nil {
-		return fmt.Errorf("failed to listen on vsock port %d: %v", port, err)
+	c := conf.Config
+	var listener net.Listener
+	switch c.Mode {
+	case "vsock":
+		listener, err = vsock.Listen(c.VsockPort, nil)
+		if err != nil {
+			return fmt.Errorf("failed to listen on vsock port %d: %v", c.VsockPort, err)
+		}
+		fmt.Println("rpc server starting listen on vsock port", c.VsockPort)
+		s.log.Infof("gRPC server listening on vsock port %d", c.VsockPort)
+	default: // tcp
+		listener, err = net.Listen("tcp", c.TcpListen)
+		if err != nil {
+			return fmt.Errorf("failed to listen on tcp %s: %v", c.TcpListen, err)
+		}
+		fmt.Println("rpc server starting listen on tcp", c.TcpListen)
+		s.log.Infof("gRPC server listening on tcp %s", c.TcpListen)
 	}
 
 	go func() {
 		err = s.grpcServer.Serve(listener)
 		if err != nil {
-			s.log.Errorf("gRPC Serve failed, %s", err.Error())
+			s.log.Errorf("gRPC Serve failed: %s", err.Error())
 		}
 	}()
 
-	s.log.Infof("gRPC server listening on vsock port %d", port)
 	return nil
 }
 

@@ -29,6 +29,9 @@ message AddNumResponse {
 
 message TxsRequest {
   repeated bytes txs_rlp = 1;
+  uint64 block_number = 3;   // 区块高度
+  bytes csctx_root = 4;      // CSCTx Merkle Root
+  int64 shard_id = 5;        // 源分片 ID（tee-host 据此把 RWSetTx 经 PutRWTx 回推到源分片）
 }
 
 message TxsResponse {

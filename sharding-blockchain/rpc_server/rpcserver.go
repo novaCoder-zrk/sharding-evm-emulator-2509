@@ -27,6 +27,7 @@ import (
 type RPCServer struct {
 	grpcServer *grpc.Server
 	log        *logger.CMLogger
+	listenPort int // 分片查询 rpc_server 监听端口（默认 12886 + shardID，由 build.go 传入）
 	ctx        context.Context
 	cancel     context.CancelFunc
 	isShutdown bool
@@ -43,7 +44,10 @@ var (
 )
 
 // NewRPCServer - new RPCServer object
-func NewRpcServer() (*RPCServer, error) {
+// listenPort: 该分片查询 rpc_server 的监听端口（由调用方按 shardID 计算后传入）。
+func NewRpcServer(listenPort int) (*RPCServer, error) {
+	// 初始化包级 logger：原 rpcLog 从未赋值，Start/middleware 打日志会 nil panic。
+	rpcLog = logger.GetLogger("rpc_server")
 	grpcServer, err := newGrpc()
 	if err != nil {
 		return nil, fmt.Errorf("new grpc server failed, %s", err.Error())
@@ -52,6 +56,7 @@ func NewRpcServer() (*RPCServer, error) {
 	return &RPCServer{
 		grpcServer: grpcServer,
 		log:        rpcLog,
+		listenPort: listenPort,
 	}, nil
 }
 
@@ -86,7 +91,7 @@ func (s *RPCServer) Start() error {
 		return fmt.Errorf("register handler failed, %s", err.Error())
 	}
 
-	endPoint := fmt.Sprintf("%s:%d", "0.0.0.0",12886)
+	endPoint := fmt.Sprintf("%s:%d", "0.0.0.0", s.listenPort)
 	fmt.Println("rpc server listen on ", endPoint)
 	listener, err := net.Listen("tcp", endPoint)
 	if err != nil {

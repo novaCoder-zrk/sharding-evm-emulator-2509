@@ -95,8 +95,13 @@ func (h *Handler) PutRWTx(ctx context.Context, req *common.PutRWTxRequest) (*com
 		Locked: false,
 		CommitRw: false,
 	}
-	hash := sha256.Sum256(core_tx.Encode())
-	core_tx.TxHash = hash[:]
+	// 以 TEE 返回的原始交易 hash 作为索引；为空（旧版 rwset 兼容）时回退到 sha256(encode)
+	if len(rwTx.TxHash) > 0 {
+		core_tx.TxHash = rwTx.TxHash
+	} else {
+		hash := sha256.Sum256(core_tx.Encode())
+		core_tx.TxHash = hash[:]
+	}
 
 	chain.GlobalChain.Txpool.AddTx2Pool(core_tx)
 	return &common.PutRWTxResponse{

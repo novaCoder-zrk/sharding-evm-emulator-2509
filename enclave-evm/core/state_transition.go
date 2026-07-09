@@ -418,6 +418,7 @@ func (st *stateTransition) execute() (*ExecutionResult, *tee_type.RWSetTx, error
 		}
 
 		// Execute the transaction's call.
+		// 这里真正执行跨分片合约交易的地方，调用 EVM.Call() 方法
 		ret, st.gasRemaining, vmerr = st.evm.Call(msg.From, st.to(), msg.Data, st.gasRemaining, value)
 	}
 
@@ -478,11 +479,14 @@ func (st *stateTransition) execute() (*ExecutionResult, *tee_type.RWSetTx, error
 	}
 
 	for _, addr := range rwset.GlobalRWset.AccountAddrs {
+		a := common.HexToAddress(addr)
 		account := tee_type.Account{
-			Addr: addr,
+			Addr:     addr,
+			Balance:  st.state.GetBalance(a).ToBig().Text(10),
+			Nonce:    st.state.GetNonce(a),
+			CodeHash: st.state.GetCodeHash(a).Bytes(),
 		}
-		account.Balance = st.state.GetBalance(common.HexToAddress(addr)).ToBig().Text(10)	
-		account.Nonce = st.state.GetNonce(common.HexToAddress(addr))	
+		rwTx.Accounts = append(rwTx.Accounts, account)
 	}
 
 	// rwtxBytes, err := json.Marshal(rwTx)

@@ -16,7 +16,11 @@ import "google/api/annotations.proto";
 // api
 service Rpc {
 
-  rpc PutTx(common.PutTxRequest) returns (common.PutTxResponse);  
+  rpc PutTx(common.PutTxRequest) returns (common.PutTxResponse);
+
+  // 整块执行：enclave 用一个持久 StateDB 顺序执行块内所有 tx，
+  // tx2 可见 tx1 的写；返回每笔 tx 的 RWSetTx（含块内依赖 Deps）。
+  rpc ExecBlock(common.ExecBlockRequest) returns (common.ExecBlockResponse);
 
 }
 

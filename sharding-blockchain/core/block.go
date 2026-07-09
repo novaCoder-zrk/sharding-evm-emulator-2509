@@ -22,6 +22,7 @@ type BlockHeader struct {
 	ParentBlockHash []byte
 	StateRoot       common.Hash
 	TxRoot          []byte
+	CSCTxRoot       []byte // Merkle root of cross-shard contract txs (sent to TEE)
 	Bloom           types.Bloom
 	Number          uint64
 	Time            time.Time
@@ -63,6 +64,7 @@ func (bh *BlockHeader) PrintBlockHeader() string {
 		hex.EncodeToString(bh.ParentBlockHash),
 		bh.StateRoot.Hex(),
 		hex.EncodeToString(bh.TxRoot),
+		hex.EncodeToString(bh.CSCTxRoot),
 		bh.Number,
 		bh.Time,
 	}

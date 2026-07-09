@@ -430,6 +430,7 @@ func (s *StateDB) AddBalance(addr common.Address, amount *uint256.Int, reason tr
 	if stateObject == nil {
 		return uint256.Int{}
 	}
+	rwset.GlobalRWset.AddAccountAddr(addr.Hex()) // 账户写：确保该 addr 进入本 tx 的 Accounts（持久 StateDB 下可能已缓存未重读）
 	return stateObject.AddBalance(amount)
 }
 
@@ -442,12 +443,14 @@ func (s *StateDB) SubBalance(addr common.Address, amount *uint256.Int, reason tr
 	if amount.IsZero() {
 		return *(stateObject.Balance())
 	}
+	rwset.GlobalRWset.AddAccountAddr(addr.Hex())
 	return stateObject.SetBalance(new(uint256.Int).Sub(stateObject.Balance(), amount))
 }
 
 func (s *StateDB) SetBalance(addr common.Address, amount *uint256.Int, reason tracing.BalanceChangeReason) {
 	stateObject := s.getOrNewStateObject(addr)
 	if stateObject != nil {
+		rwset.GlobalRWset.AddAccountAddr(addr.Hex())
 		stateObject.SetBalance(amount)
 	}
 }
@@ -455,6 +458,7 @@ func (s *StateDB) SetBalance(addr common.Address, amount *uint256.Int, reason tr
 func (s *StateDB) SetNonce(addr common.Address, nonce uint64, reason tracing.NonceChangeReason) {
 	stateObject := s.getOrNewStateObject(addr)
 	if stateObject != nil {
+		rwset.GlobalRWset.AddAccountAddr(addr.Hex())
 		stateObject.SetNonce(nonce)
 	}
 }
@@ -462,6 +466,7 @@ func (s *StateDB) SetNonce(addr common.Address, nonce uint64, reason tracing.Non
 func (s *StateDB) SetCode(addr common.Address, code []byte) (prev []byte) {
 	stateObject := s.getOrNewStateObject(addr)
 	if stateObject != nil {
+		rwset.GlobalRWset.AddAccountAddr(addr.Hex())
 		return stateObject.SetCode(crypto.Keccak256Hash(code), code)
 	}
 	return nil
@@ -603,8 +608,8 @@ func (s *StateDB) getStateObject(addr common.Address) *stateObject {
 
 	// acct, err := s.reader.Account(addr)
 
-	// Request the account from the remote
-	acct, err := request.GetStateAccountVsock(addr.Hex())
+	// Request the account from the remote 这里实现了从enclave 到 host 之间的请求。
+	acct, err := request.GetStateAccount(addr.Hex())
 	
 	if err != nil {
 		s.setError(fmt.Errorf("getStateObject (%x) error: %w", addr.Bytes(), err))

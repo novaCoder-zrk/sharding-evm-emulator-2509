@@ -12,6 +12,18 @@
   ],
   "paths": {},
   "definitions": {
+    "commonExecBlockResponse": {
+      "type": "object",
+      "properties": {
+        "rw_tx_bytes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "byte"
+          }
+        }
+      }
+    },
     "commonPutTxResponse": {
       "type": "object",
       "properties": {

@@ -67,9 +67,17 @@ func (m *mutation) isDelete() bool {
 
 
 type StateLock struct {
-	mu      sync.Mutex    // 实际的互斥锁
-	locked  bool          // 是否已锁
-	owner   common.Hash        // 锁的持有者
+	mu               sync.Mutex           // 实际的互斥锁
+	blockID          string               // 当前持锁的源区块标识；holders 为空时无意义
+	holders          map[common.Hash]bool // 持有该 state 的 txHash 集合（同块共享，跨块排他）
+	lastAppliedTxIdx int                  // 该 state 已落值的最高 TxIdx（per-block；新块获取锁时重置为 -1）
+}
+
+// accountOrder 记录某 account 在某块内的写入进度，供 WriteAccountIfNewer 跳过陈旧写。
+// account 不走 StateLock（未被锁），单独追踪 (blockID, lastAppliedTxIdx)。
+type accountOrder struct {
+	blockID          string
+	lastAppliedTxIdx int
 }
 // StateDB structs within the ethereum protocol are used to store anything
 // within the merkle trie. StateDBs take care of caching and storing
@@ -164,6 +172,9 @@ type StateDB struct {
 
 	stateLockTable sync.Map // map[state_addr string]*StateLock
 	ownerToStates sync.Map
+	// accountWriteOrder: map[addrHex]*accountOrder，供 WriteAccountIfNewer 做同块多写者按 TxIdx 覆盖
+	//（与 storage 的 StateLock.lastAppliedTxIdx 同理，但 account 不走 StateLock，单独追踪）。
+	accountWriteOrder sync.Map
 }
 
 // New creates a new state from a given trie.
@@ -193,6 +204,7 @@ func NewWithReader(root common.Hash, db Database, reader Reader) (*StateDB, erro
 
 		stateLockTable:       sync.Map{},
 		ownerToStates:        sync.Map{},
+		accountWriteOrder:    sync.Map{},
 	}
 	if db.TrieDB().IsVerkle() {
 		sdb.accessEvents = NewAccessEvents(db.PointCache())
@@ -1479,25 +1491,47 @@ func (s *StateDB) AccessEvents() *AccessEvents {
 
 
 
+// LockState 旧接口（EVM opSload/opSstore 用），blockID 视为 ""（EVM 执行期锁）。
+// 保留原签名以免改动 EVM 调用点；行为与原排他锁等价（所有 EVM 锁 blockID="" 互相共享）。
 func (s *StateDB) LockState(addr common.Address, key common.Hash, txHash common.Hash) bool {
+	return s.lockStateBlockAware(addr, key, txHash, "")
+}
+
+// LockStateBlockAware RWSetTx lock-then-commit 用：显式 blockID 做同块共享、跨块排他。
+func (s *StateDB) LockStateBlockAware(addr common.Address, key common.Hash, txHash common.Hash, blockID string) bool {
+	return s.lockStateBlockAware(addr, key, txHash, blockID)
+}
+
+// lockStateBlockAware block-aware 共享锁实现：同 blockID 的 tx 共享一把锁（都成功），
+// 跨 blockID 排他（失败）。新块获取锁（holders 为空）时重置 lastAppliedTxIdx=-1，
+// 因为 TxIdx 是 per-block 的，不能跨块比较。
+func (s *StateDB) lockStateBlockAware(addr common.Address, key common.Hash, txHash common.Hash, blockID string) bool {
 	// state 唯一标识
 	state_addr := addr.Hex() + key.Hex()
-	lk,_ := s.stateLockTable.LoadOrStore(state_addr, &StateLock{})
+	lk, _ := s.stateLockTable.LoadOrStore(state_addr, &StateLock{holders: map[common.Hash]bool{}, lastAppliedTxIdx: -1})
 	lock := lk.(*StateLock)
 	lock.mu.Lock()
 	defer lock.mu.Unlock()
 
 	s.GetState(addr, key) // 确保 state 对象存在
 
-	if lock.locked && lock.owner == txHash{
-		return true
-	}
-	if !lock.locked {
-		lock.locked = true
-		lock.owner = txHash
+	if len(lock.holders) == 0 {
+		// 无持有者：新块获取，重置 per-block 落值进度
+		lock.blockID = blockID
+		lock.holders[txHash] = true
+		lock.lastAppliedTxIdx = -1
 		s.addLockStateAddr(txHash, state_addr)
 		return true
 	}
+	if lock.blockID == blockID {
+		// 同块共享
+		if !lock.holders[txHash] {
+			lock.holders[txHash] = true
+			s.addLockStateAddr(txHash, state_addr)
+		}
+		return true
+	}
+	// 跨块冲突
 	return false
 }
 
@@ -1524,21 +1558,54 @@ func (s *StateDB) UnlockState(addr common.Address, key common.Hash, txHash commo
 }
 
 func (s *StateDB) unlockStateAddr(state_addr string, txHash common.Hash) {
-	// state 唯一标识
-	//log.Info("unlockStateAddr", "owner", txHash.Hex(), "state_addr", state_addr)
 	lk, ok := s.stateLockTable.Load(state_addr)
 	if !ok {
 		return // 如果没有找到锁，直接返回
 	}
-	
+
 	lock := lk.(*StateLock)
 	lock.mu.Lock()
 	defer lock.mu.Unlock()
-	if lock.locked && lock.owner == txHash {
-		lock.locked = false
-		lock.owner = common.Hash{} // 清空持有者
+	delete(lock.holders, txHash) // 仅删本 tx 的 holder；blockID/lastAppliedTxIdx 留待新块获取时重置
+}
+
+// WriteStateIfNewer 仅当 txIdx 严格大于该 state 已落值的 TxIdx 时才 SetState 落值并更新 lastAppliedTxIdx，
+// 否则跳过（陈旧写，已被同块更高 TxIdx 的写覆盖）。保证同块多写者按执行序覆盖、最终值=最后已提交写者。
+// lastAppliedTxIdx 是 per-block 的（LockState 新块获取时重置），故不同块的 TxIdx 不会误比较。
+func (s *StateDB) WriteStateIfNewer(addr common.Address, key common.Hash, value common.Hash, txIdx int) bool {
+	state_addr := addr.Hex() + key.Hex()
+	lk, _ := s.stateLockTable.LoadOrStore(state_addr, &StateLock{holders: map[common.Hash]bool{}, lastAppliedTxIdx: -1})
+	lock := lk.(*StateLock)
+	lock.mu.Lock()
+	if txIdx > lock.lastAppliedTxIdx {
+		lock.lastAppliedTxIdx = txIdx
+		lock.mu.Unlock()
+		s.SetState(addr, key, value)
+		return true
 	}
-	//log.Info("unlockStateAddr success", "owner", txHash.Hex(), "state_addr", state_addr)
+	lock.mu.Unlock()
+	return false
+}
+
+// WriteAccountIfNewer 同 WriteStateIfNewer，但针对 account（balance/nonce）。
+// account 不走 StateLock（未被锁），故用 accountWriteOrder 单独追踪 (blockID, lastAppliedTxIdx)。
+// 新块（blockID 不同）时重置 lastAppliedTxIdx=-1。
+func (s *StateDB) WriteAccountIfNewer(addr common.Address, nonce uint64, balance *uint256.Int, txIdx int, blockID string) bool {
+	addrHex := addr.Hex()
+	ao, _ := s.accountWriteOrder.LoadOrStore(addrHex, &accountOrder{lastAppliedTxIdx: -1})
+	o := ao.(*accountOrder)
+	// CommitRw 顺序处理，account 写入单线程；若未来并发需为 accountOrder 加锁。
+	if o.blockID != blockID {
+		o.blockID = blockID
+		o.lastAppliedTxIdx = -1
+	}
+	if txIdx > o.lastAppliedTxIdx {
+		o.lastAppliedTxIdx = txIdx
+		s.SetNonce(addr, nonce, tracing.NonceChangeAuthorization)
+		s.SetBalance(addr, balance, tracing.BalanceChangeTransfer)
+		return true
+	}
+	return false
 }
 
 

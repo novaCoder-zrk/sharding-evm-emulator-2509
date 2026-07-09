@@ -1,0 +1,61 @@
+package conf
+
+import (
+	"fmt"
+
+	"github.com/spf13/viper"
+)
+
+// EnclaveServerConfig tee-enclave 服务端传输配置。
+// Mode 决定监听方式：tcp（普通环境验证）或 vsock（enclave 环境验证）。
+// 同一个 Mode 既驱动自身 PutTx 监听，也驱动 enclave→host 取状态的后端选择。
+type EnclaveServerConfig struct {
+	Mode      string `mapstructure:"mode"`       // "tcp" | "vsock"，默认 "tcp"
+	TcpListen string `mapstructure:"tcp_listen"` // 自身 PutTx：mode=tcp 时监听地址，如 "0.0.0.0:50051"
+	VsockPort uint32 `mapstructure:"vsock_port"` // 自身 PutTx：mode=vsock 时监听端口，如 50051
+
+	// enclave → host（enclave_server）取状态的对端地址
+	HostTcp       string `mapstructure:"host_tcp"`        // mode=tcp：host 的 enclave_server 地址，如 "127.0.0.1:5005"
+	HostVsockCID  uint32 `mapstructure:"host_vsock_cid"`  // mode=vsock：host 的 vsock CID
+	HostVsockPort uint32 `mapstructure:"host_vsock_port"` // mode=vsock：host 的 enclave_server vsock 端口
+}
+
+// Config 全局配置，由 Load 填充。
+var Config *EnclaveServerConfig
+
+// Load 从 path 读取 YAML 配置并填充默认值。
+func Load(path string) error {
+	v := viper.New()
+	v.SetConfigFile(path)
+	if err := v.ReadInConfig(); err != nil {
+		return fmt.Errorf("read config %s: %w", path, err)
+	}
+
+	c := &EnclaveServerConfig{}
+	if err := v.Unmarshal(c); err != nil {
+		return fmt.Errorf("unmarshal config: %w", err)
+	}
+
+	// 默认值
+	if c.Mode == "" {
+		c.Mode = "tcp"
+	}
+	if c.TcpListen == "" {
+		c.TcpListen = "0.0.0.0:50051"
+	}
+	if c.VsockPort == 0 {
+		c.VsockPort = 50051
+	}
+	if c.HostTcp == "" {
+		c.HostTcp = "127.0.0.1:5005"
+	}
+	if c.HostVsockCID == 0 {
+		c.HostVsockCID = 4
+	}
+	if c.HostVsockPort == 0 {
+		c.HostVsockPort = 5005
+	}
+
+	Config = c
+	return nil
+}

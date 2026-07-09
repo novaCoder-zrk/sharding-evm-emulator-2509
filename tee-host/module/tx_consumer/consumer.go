@@ -47,8 +47,8 @@ func (c *Consumer) Stop() {
 
 
 func (c *Consumer) processTx(tx txpool.TxData) {
-	// send to tee-enclave
-	rw_tx, err := requst_enclave.PutTXVsock(tx.Data)
+	// send to tee-enclave (uses PutTX which respects ENCLAVE_TRANSPORT_MODE)
+	rw_tx, err := requst_enclave.PutTX(tx.Data)
 	if err != nil {
 		fmt.Println("Failed to send tx to enclave:", err)
 		return
@@ -56,7 +56,11 @@ func (c *Consumer) processTx(tx txpool.TxData) {
 	fmt.Println("Received RWSet from enclave:", rw_tx)
 
 
-	request_chain.PutRWTx(rw_tx)
+	// NOTE: tx_consumer 为遗留/未启用路径（NewConsumer 无调用方），不经 SendTxs，
+	// 故无源分片上下文；暂回推到 shard 0。活跃路径见 block_pool（SourceShardID 透传）。
+	if err := request_chain.PutRWTx(rw_tx, 0); err != nil {
+		fmt.Println("PutRWTx failed:", err)
+	}
 
 	// 把 r w set 发往 blockchain
 }

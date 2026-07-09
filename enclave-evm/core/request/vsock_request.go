@@ -1,131 +1,74 @@
 package request
+
+// VsockBackend 经 vsock 连接 tee-host 的 enclave_server 读取状态（enclave 环境用）。
 import (
 	"context"
-	"fmt"
 	"net"
+
 	"github.com/mdlayher/vsock"
-	"tee-host/module/pb-enclave-host-go/api"
-	rpc_common "tee-host/module/pb-enclave-host-go/common" 
-	"github.com/ethereum/go-ethereum/core/types"
 	"google.golang.org/grpc"
-	"github.com/holiman/uint256"
-	"math/big"
-	"github.com/ethereum/go-ethereum/core/rwset"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 
+	"tee-host/module/pb-enclave-host-go/api"
+	rpc_common "tee-host/module/pb-enclave-host-go/common"
 )
 
-func GetStateAccountVsock(addr string) (*types.StateAccount, error){
+// VsockBackend 经 vsock 连接 tee-host 的 enclave_server。
+// CID/Port 指向 host 侧 enclave_server（由 tee-enclave 配置注入）。
+type VsockBackend struct {
+	CID  uint32
+	Port uint32
+}
 
-	const cid = 4
-    const port = 5005
-	conn, err := grpc.Dial(
-		"", 
+func (b *VsockBackend) conn() (*grpc.ClientConn, error) {
+	return grpc.Dial("",
 		grpc.WithInsecure(),
-		grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
-			return vsock.Dial(cid, port, nil)
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			return vsock.Dial(b.CID, b.Port, nil)
 		}),
 	)
+}
+
+func (b *VsockBackend) GetStateAccount(addr string) (*types.StateAccount, error) {
+	conn, err := b.conn()
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
 
-	client := api.NewRpcClient(conn)
-
-
-	request := &rpc_common.GetAccountRequest{
-		AddrHex: addr,
-	}
-
-	resp, err := client.GetAccount(context.Background(), request)
+	resp, err := api.NewRpcClient(conn).GetAccount(context.Background(), &rpc_common.GetAccountRequest{AddrHex: addr})
 	if err != nil {
 		return nil, err
 	}
-	respAccount := resp.GetAccount()
-
-	balStr := respAccount.GetBalance() // string
-	bigBal, ok := new(big.Int).SetString(balStr, 10)
-	if !ok {
-		return nil, fmt.Errorf("SetString: error")
-	}
-
-	bal256 := new(uint256.Int)
-	bal256.SetFromBig(bigBal)
-	// common.HexToHash(respAccount.GetRootHash())
-	stateAccount := &types.StateAccount{
-			Nonce:    uint64(respAccount.GetNonce()),
-			Balance:  bal256,
-			Root:     common.HexToHash(respAccount.GetRootHash()),
-			CodeHash: respAccount.GetCodeHash(),
-	}
-
-	// record the read account
-	rwset.GlobalRWset.AddAccountAddr(addr)
-	return stateAccount, nil
+	return accountFromResp(resp.GetAccount())
 }
 
-
-
-func GetStateVsock(addr string, key string) (common.Hash, error){
-
-	const cid = 4
-    const port = 5005
-	conn, err := grpc.Dial(
-		"", 
-		grpc.WithInsecure(),
-		grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
-			return vsock.Dial(cid, port, nil)
-		}),
-	)
+func (b *VsockBackend) GetState(addr, key string) (common.Hash, error) {
+	conn, err := b.conn()
 	if err != nil {
 		return common.Hash{}, err
 	}
 	defer conn.Close()
 
-	client := api.NewRpcClient(conn)
-
-	request := &rpc_common.GetStateRequest{
-		AddrHex: addr,
-		KeyHex: key,
-	}
-	resp, err := client.GetState(context.Background(), request)
+	resp, err := api.NewRpcClient(conn).GetState(context.Background(), &rpc_common.GetStateRequest{AddrHex: addr, KeyHex: key})
 	if err != nil {
 		return common.Hash{}, err
 	}
-	stateHex := resp.GetStateHex()
-	state := common.HexToHash(stateHex)
-
-	// record the read state
-	rwset.GlobalRWset.AddReadState(addr, key, state.Hex())
-	return state, nil
+	return common.HexToHash(resp.GetStateHex()), nil
 }
 
-func GetCodeVsock(addr string) ([]byte, error){
-	const cid = 4
-    const port = 5005
-	conn, err := grpc.Dial(
-		"", 
-		grpc.WithInsecure(),
-		grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
-			return vsock.Dial(cid, port, nil)
-		}),
-	)
+func (b *VsockBackend) GetCode(addr string) ([]byte, error) {
+	conn, err := b.conn()
 	if err != nil {
-		return []byte{}, err
+		return nil, err
 	}
 	defer conn.Close()
 
-	client := api.NewRpcClient(conn)
-
-	request := &rpc_common.GetCodeRequest{
-		AddrHex: addr,
-	}
-	resp, err := client.GetCode(context.Background(), request)
+	resp, err := api.NewRpcClient(conn).GetCode(context.Background(), &rpc_common.GetCodeRequest{AddrHex: addr})
 	if err != nil {
-		return []byte{}, err
+		return nil, err
 	}
-	code := resp.GetCode()
-	return code, nil
+	return resp.GetCode(), nil
 }

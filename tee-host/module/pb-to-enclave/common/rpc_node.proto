@@ -41,4 +41,14 @@ message PutTxResponse {
   bytes rw_tx_bytes = 1;
 }
 
+// ExecBlock: 整块 txs 一次送入 enclave，enclave 用一个持久 StateDB 顺序执行，
+// 返回每笔 tx 的 RWSetTx（JSON 字节，含 Deps）。
+message ExecBlockRequest {
+  repeated bytes txs_rlp = 1;
+}
+
+message ExecBlockResponse {
+  repeated bytes rw_tx_bytes = 1; // 每项 = JSON(RWSetTx)，已含 Deps 与签名
+}
+
 

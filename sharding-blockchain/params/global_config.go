@@ -12,6 +12,11 @@ var (
 	// default values:
 	NodesInShard = 4 // \# of Nodes in a shard.
 	ShardNum     = 4 // \# of shards.
+
+	// ShardID 本节点所属分片 ID（由 build.initConfig 在节点启动时按 -s 参数写入）。
+	// 供 rpcmodule.SendBlockTxsToTee 填入 TxsRequest.shard_id，tee-host 据此把
+	// RWSetTx 经 PutRWTx 回推到源分片。
+	ShardID = 0
 )
 
 // consensus layer & output file path
@@ -44,7 +49,7 @@ var (
 	ReconfigTimeGap = 50 // The time gap between epochs. This variable is only used in CLPA / CLPA_Broker now.
 	EnvFilePath = "./env.json"
 	AllocFilePath =  "./alloc.json"
-	RpcEndPoint = "localhost:17178"
+	RpcEndPoint = "localhost:17178" // tee-host rpc endpoint, used by rpcmodule.SendBlockTxsToTee to send CSCTxs to tee-host
 )
 
 // network layer
