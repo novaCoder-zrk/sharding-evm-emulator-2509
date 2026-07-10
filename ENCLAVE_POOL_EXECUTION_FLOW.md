@@ -155,3 +155,63 @@ ExecBlockOn（不 sniff、不捕获）──▶ 逐笔 PutRWTx
 - master 超时未收齐 c 票 -> `committed=false` -> 不回推（块本轮不提交，由分片侧 txpool 超时/人工排查）。
 - 分歧票 ≥ `m−c+1`（不可能达 c）-> 提前中止。
 - 无重试 / 无死信 / 无动态选主（超出学术验证范围）。
+
+---
+
+## 9. slave 侧 state 请求详解（执行中读状态时发生什么）
+
+slave 侧 EVM 执行中请求 state 时，**请求不会到达分片**，全程在 slave 本机的 `enclave ↔ tee-host` 之间闭合。
+
+### 9.1 触发点（enclave 内，与 master 完全相同）
+
+slave enclave 跑的是既有 `ExecBlock`，EVM 执行中读状态时调用 `enclave-evm/core/request/request.go` 的包级转发函数：
+
+- `GetState(addr, key)` / `GetStateNoRecord(addr, key)` -> `backend.GetState`
+- `GetStateAccount(addr)` -> `backend.GetStateAccount`
+- `GetCode(addr)` -> `backend.GetCode`
+
+slave enclave 启动时注入的是 `TcpBackend{Addr: "127.0.0.1:5006"}`（由 `-host` flag 决定，即 slave tee-host 的 `enclave_server` 端口）。**enclave 不知道自己是 slave**，发出的 RPC 与 master / 非 pool 模式一模一样。
+
+### 9.2 跨进程：enclave -> slave tee-host
+
+`TcpBackend.GetState`（`enclave-evm/core/request/tcp_request.go:41`）dial `127.0.0.1:5006`，调 gRPC `GetState`。注意这与 `ExecBlock` 的连接是**两条相反方向**的独立通道：
+
+- `ExecBlock`：tee-host -> enclave（`50052`，slave enclave 的 listen 端口）
+- 状态请求：enclave -> tee-host（`5006`，slave 的 enclave_server）
+
+### 9.3 slave tee-host 侧：enclave_handler 走 serve 分支
+
+请求到达 slave 的 `enclave_server`（监听 `enclave.server_tcp_port=5006`），由 `enclave_handler.Handler.GetState` 处理：
+
+```go
+rc, capture := h.snapshot()          // activeReadCtx=rc, capture=false（AttachReadContext 设置）
+if rc != nil && !capture {           // slave 服务模式
+    v, ok := rc.ServeState(addr, key)
+    if !ok {
+        return &GetStateResponse{StateHex: ""}, nil   // 缺失 -> 空值
+    }
+    return &GetStateResponse{StateHex: v}, nil        // 命中 -> ReadContext 里的初始冷读值
+}
+// master / 纯转发分支：request_chain.GetState -> 分片（slave 不会走到这）
+```
+
+`GetAccount` / `GetCode` 同理：分别 `ServeAccount` / `ServeCode`。**关键：serve 分支里没有 `request_chain.*` 调用，所以 slave 永不连分片。** `AttachReadContext` 是 `ReplicaServer.ReplicateExec` 在调 `ExecBlock` 前挂上的，`ExecBlock` 返回后 `DetachReadContext` 摘下。
+
+### 9.4 响应回到 enclave
+
+- 命中：`TcpBackend.GetState` 把 `state_hex` 经 `common.HexToHash(...)` 转成 `common.Hash` 返回；`request.GetState` 再 `rwset.GlobalRWset.AddReadState(addr, key, val.Hex())` 记入读集。
+- 缺失：返回 `""` -> `common.Hash{}`（零哈希）；账户缺失 -> 空 `Account{}`（nonce=0/balance=""/root=""/codehash=nil）；代码缺失 -> `nil`。
+
+### 9.5 为什么这些值是"正确的初始值"
+
+ReadContext 里存的不是终值，而是 **master 首次冷读的初始值**（`enclave_handler` master 分支只在 `capture=true` 时 `PutState`，且 `PutState` 仅记首次、不覆盖）。原理：enclave 对每个 `(addr,key)`/账户/代码**每块只冷读一次**，之后命中 enclave 内 StateDB 的 dirty storage，不再过 host。所以 host sniff 抓到的恰好是初始冷读值--避开了 `RWSetTx.Accounts` 是终值的问题，slave 拿到的初始状态与 master 完全一致。
+
+### 9.6 块内 dirty 读不过 host
+
+tx2 读到 tx1 的写时，走的是 enclave 自身持久 StateDB 的 dirty storage（`GetStateNoRecord` 那条 origin 路径），**根本不发 RPC 到 host**。所以块内依赖（Deps）的传播在 slave enclave 内部自行完成，与 master 路径一致 -> Deps 一致 -> WriteSet 一致 -> H_s == H_m。
+
+### 9.7 缺失 key 的后果（设计内）
+
+若 slave 请求的 key 不在 ReadContext（master 没冷读到、或 ReadContext 传输丢失）-> 返回空值 -> slave 执行路径可能与 master 分歧 -> `H_s != H_m` -> master 把这张票计为分歧，不计入 c。这正是设计 §5.7 的"缺失 key = 分歧"语义，不是错误而是被投票机制吸收。
+
+> 一句话：slave 请求 state 时，请求经 `enclave -> slave host enclave_server(5006) -> enclave_handler(serve 分支) -> ReadContext` 直接应答，**不转发分片**；命中返回 master 捕获的初始冷读值，缺失返回空值（可能导致投票分歧）。
