@@ -16,14 +16,24 @@ import (
 func main() {
 	// 读取配置文件，决定监听方式（tcp / vsock）
 	cfgPath := flag.String("c", "./config/config.yml", "config file path")
+	// 可选 flag 覆盖：便于一条命令起一个 pool 成员（enclave pool 多实例部署）。
+	// 不传则走 -c 配置文件。执行行为不变，仅覆盖监听/回连地址。
+	listenOverride := flag.String("listen", "", "override tcp_listen (e.g. 0.0.0.0:50052)")
+	hostOverride := flag.String("host", "", "override host_tcp (e.g. 127.0.0.1:5006)")
 	flag.Parse()
 
 	if err := conf.Load(*cfgPath); err != nil {
 		fmt.Printf("load config failed, %s\n", err.Error())
 		return
 	}
-	fmt.Printf("enclave config loaded: mode=%s tcp_listen=%s vsock_port=%d\n",
-		conf.Config.Mode, conf.Config.TcpListen, conf.Config.VsockPort)
+	if *listenOverride != "" {
+		conf.Config.TcpListen = *listenOverride
+	}
+	if *hostOverride != "" {
+		conf.Config.HostTcp = *hostOverride
+	}
+	fmt.Printf("enclave config loaded: mode=%s tcp_listen=%s vsock_port=%d host_tcp=%s\n",
+		conf.Config.Mode, conf.Config.TcpListen, conf.Config.VsockPort, conf.Config.HostTcp)
 
 	// 按配置注入 enclave→host 取状态的后端（tcp/vsock）
 	switch conf.Config.Mode {

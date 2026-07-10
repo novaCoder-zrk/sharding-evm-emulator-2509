@@ -35,9 +35,49 @@ type ClientConfig struct {
 }
 
 type GlobalConfig struct {
-	RpcConfig     *RpcConfig     `mapstructure:"rpc"`     // Web监听配置
-	EnclaveConfig *EnclaveConfig `mapstructure:"enclave"` // tee-enclave 通信配置（tcp/vsock）
-	ShardingConfig *ShardingConfig `mapstructure:"sharding"` // 分片路由配置（address -> shard）
+	RpcConfig       *RpcConfig           `mapstructure:"rpc"`           // Web监听配置
+	EnclaveConfig   *EnclaveConfig       `mapstructure:"enclave"`       // tee-enclave 通信配置（tcp/vsock）；单节点回退时复用
+	ShardingConfig  *ShardingConfig      `mapstructure:"sharding"`      // 分片路由配置（address -> shard）
+	EnclavePools    *EnclavePoolsConfig  `mapstructure:"enclave_pools"` // 每分片 enclave pool（master-slave 复执 + 投票）
+}
+
+// EnclavePoolsConfig 每分片 enclave pool 配置。
+//
+// 论文设计：每个 shard 对应一个 enclave pool，pool 内 m 个节点（1 master + m-1 slave）。
+// master 执行块并捕获 ReadContext，广播给 slave 复执；slave 复执后投票；master 收齐 c 票回推分片。
+//
+// 一个 tee-host 进程 = pool 内一个节点。本进程的身份由 Self 指定（shard_id + node_id），
+// 据此决定自身角色（master/slave）、监听的 pool_rpc 地址、本节点 enclave 端点，以及 pool 内对端节点。
+//
+// 单节点回退：若 enclave_pools 缺失或 pools 为空，退化为 m=1,c=1（仅 master，无 slave、不投票），
+// 等价当前单 enclave 行为，不破坏存量配置。
+type EnclavePoolsConfig struct {
+	Mode       string       `mapstructure:"mode"`        // pool 内 host 间通信：tcp | vsock（默认 tcp）
+	Quorum     int          `mapstructure:"quorum"`      // c：法定人数（含 master）；默认 ⌊m/2⌋+1
+	TimeoutSec int          `mapstructure:"timeout_sec"` // master 等票超时（秒），默认 5
+	Pools      [][]PoolNode `mapstructure:"pools"`       // pools[shardID] = 该分片 pool 的节点列表（m 个）
+	Self       PoolSelf     `mapstructure:"self"`        // 本进程身份
+}
+
+// PoolSelf 标识本 tee-host 进程在 pool 拓扑中的位置。
+type PoolSelf struct {
+	ShardID int `mapstructure:"shard_id"` // 本节点所属 pool（= 源分片 ID）
+	NodeID  int `mapstructure:"node_id"`  // 本节点在 pools[shard_id] 中的下标
+}
+
+// PoolNode pool 内一个节点（= 一个 tee-host + 一个 tee-enclave）。
+type PoolNode struct {
+	Role    string      `mapstructure:"role"`     // "master" | "slave"
+	PoolRpc string      `mapstructure:"pool_rpc"` // 本节点收 ReplicateExec/Vote 的 gRPC 地址 "ip:port"
+	Enclave PoolEnclave `mapstructure:"enclave"`  // 本节点的 tee-enclave 端点
+}
+
+// PoolEnclave 本节点 tee-enclave 的通信端点（与既有 EnclaveConfig 字段语义一致）。
+type PoolEnclave struct {
+	TcpHost   string `mapstructure:"tcp_host"`   // TCP 模式下 enclave 地址
+	TcpPort   string `mapstructure:"tcp_port"`   // TCP 模式下 enclave 端口
+	VsockCID  uint32 `mapstructure:"vsock_cid"`  // vsock 模式下 enclave CID
+	VsockPort uint32 `mapstructure:"vsock_port"` // vsock 模式下 enclave 端口
 }
 
 
@@ -99,6 +139,9 @@ func InitLocalConfig(cmd *cobra.Command) error {
 	configLog.Infof("[INFO] RpcConfig: %+v\n", Config.RpcConfig)
 	configLog.Infof("[INFO] EnclaveConfig: %+v\n", Config.EnclaveConfig)
 	configLog.Infof("[INFO] ShardingConfig: %+v\n", Config.ShardingConfig)
+	configLog.Infof("[INFO] EnclavePools: mode=%s quorum=%d timeout=%ds pools=%d self=(shard=%d,node=%d)\n",
+		Config.EnclavePools.Mode, Config.EnclavePools.Quorum, Config.EnclavePools.TimeoutSec,
+		len(Config.EnclavePools.Pools), Config.EnclavePools.Self.ShardID, Config.EnclavePools.Self.NodeID)
 	return nil
 }
 
@@ -136,7 +179,86 @@ func initLocal(cmd *cobra.Command) (*GlobalConfig, error) {
 	// 5. 填充 sharding 路由配置默认值
 	applyShardingDefaults(config)
 
+	// 6. 填充 enclave_pools 配置默认值（含单节点回退）
+	applyEnclavePoolsDefaults(config)
+
 	return config, nil
+}
+
+// applyEnclavePoolsDefaults 填充 enclave_pools 默认值并处理单节点回退。
+//
+//   - 若 enclave_pools 缺失或 pools 为空：用旧 enclave 块合成单节点 pool（m=1,c=1，仅 master），
+//     等价当前单 enclave 行为。Self 默认 (shard 0, node 0)。
+//   - Mode 默认 "tcp"；TimeoutSec 默认 5；Quorum 默认 ⌊m/2⌋+1（诚实多数）。
+//   - 每个 PoolNode 的 Enclave 缺省字段从旧 enclave 块继承（tcp_host/tcp_port/vsock_*）。
+func applyEnclavePoolsDefaults(config *GlobalConfig) {
+	legacy := config.EnclaveConfig // applyEnclaveDefaults 已保证非 nil
+
+	// 单节点回退：enclave_pools 缺失或无 pool
+	if config.EnclavePools == nil || len(config.EnclavePools.Pools) == 0 {
+		node := PoolNode{
+			Role:    "master",
+			PoolRpc: "127.0.0.1:17100",
+			Enclave: PoolEnclave{
+				TcpHost:   legacy.TcpHost,
+				TcpPort:   legacy.TcpPort,
+				VsockCID:  legacy.VsockCID,
+				VsockPort: legacy.VsockPort,
+			},
+		}
+		config.EnclavePools = &EnclavePoolsConfig{
+			Mode:       legacy.Mode,
+			Quorum:     1,
+			TimeoutSec: 5,
+			Pools:      [][]PoolNode{{node}},
+			Self:       PoolSelf{ShardID: 0, NodeID: 0},
+		}
+		return
+	}
+
+	pc := config.EnclavePools
+	if pc.Mode == "" {
+		pc.Mode = legacy.Mode
+	}
+	if pc.Mode == "" {
+		pc.Mode = "tcp"
+	}
+	if pc.TimeoutSec <= 0 {
+		pc.TimeoutSec = 5
+	}
+
+	// 填充每个节点 enclave 端点的缺省字段，并规整 role
+	for sid, pool := range pc.Pools {
+		for nid := range pool {
+			ep := &pool[nid].Enclave
+			if ep.TcpHost == "" {
+				ep.TcpHost = legacy.TcpHost
+			}
+			if ep.TcpPort == "" {
+				ep.TcpPort = legacy.TcpPort
+			}
+			if ep.VsockCID == 0 {
+				ep.VsockCID = legacy.VsockCID
+			}
+			if ep.VsockPort == 0 {
+				ep.VsockPort = legacy.VsockPort
+			}
+			if pool[nid].Role == "" {
+				pool[nid].Role = "slave"
+			}
+			_ = sid
+		}
+	}
+
+	// Quorum 默认：第一个 pool 的节点数的诚实多数 ⌊m/2⌋+1
+	if pc.Quorum <= 0 && len(pc.Pools) > 0 {
+		m := len(pc.Pools[0])
+		if m > 0 {
+			pc.Quorum = m/2 + 1
+		} else {
+			pc.Quorum = 1
+		}
+	}
 }
 
 // applyShardingDefaults 为缺失的 sharding 配置项填充默认值。

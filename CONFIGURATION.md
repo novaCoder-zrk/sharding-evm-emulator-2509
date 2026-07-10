@@ -249,7 +249,92 @@ tee-host 把 enclave ③ 上行的状态查询按 addr 路由到对应分片，�
 
 ---
 
-## 9. 命令行参数
+## 9. enclave pool 配置（每分片 master-slave 复执 + 投票）
+
+> 设计详见 [`ENCLAVE_POOL_DESIGN.md`](./ENCLAVE_POOL_DESIGN.md)。本节聚焦"配什么、在哪配"。
+
+每个 shard 对应一个 **enclave pool**，pool 内 `m` 个节点（1 master + m−1 slave）。master 执行块并捕获 `ReadContext`，广播给 slave 复执；slave 复执后投票；master 收齐 `c` 票一致才回推分片。**一个 tee-host 进程 = pool 内一个节点**，由 `enclave_pools.self` 指定身份。
+
+配置文件：`tee-host/config/config.yml` 的 `enclave_pools` 段（加载点 `module/conf/conf.go` `applyEnclavePoolsDefaults`）。
+
+```yaml
+enclave_pools:
+  mode: tcp                  # pool 内 host 间通信：tcp | vsock（默认 tcp）
+  quorum: 2                  # c：法定人数（含 master）。缺省=⌊m/2⌋+1；强 BFT 取 ⌈2m/3⌉+1
+  timeout_sec: 5             # master 等票超时（秒），缺省 5
+  self:                      # 本进程身份：pools[self.shard_id][self.node_id]
+    shard_id: 0
+    node_id: 0
+  pools:                     # index = shardID，每元素是该分片 pool 的节点列表（m 个）
+    -                        # shard 0 pool（m=3）
+      - role: master
+        pool_rpc: "127.0.0.1:17100"   # 本节点收 ReplicateExec/Vote 的 gRPC 地址
+        enclave:                       # 本节点 tee-enclave 端点
+          tcp_host: 127.0.0.1
+          tcp_port: "50051"
+      - role: slave
+        pool_rpc: "127.0.0.1:17101"
+        enclave: { tcp_host: 127.0.0.1, tcp_port: "50052" }
+      - role: slave
+        pool_rpc: "127.0.0.1:17102"
+        enclave: { tcp_host: 127.0.0.1, tcp_port: "50053" }
+```
+
+### 字段含义
+
+| 字段 | 含义 | 默认 |
+|---|---|---|
+| `mode` | pool 内 host 间通信方式（`ReplicateExec`/`Vote`） | `tcp`（pool 内传输当前仅实现 tcp） |
+| `quorum` | `c`：法定人数（含 master 自身 1 票）。一致票 ≥ c 才回推 | `⌊m/2⌋+1`（诚实多数） |
+| `timeout_sec` | master 等票超时；超时/分歧过多则中止、不回推 | `5` |
+| `self.shard_id` / `self.node_id` | 本进程在 `pools` 中的位置 → 决定角色（master/slave）、监听 `pool_rpc`、本节点 enclave 端点 | `(0, 0)` |
+| `pools[shardID]` | 该分片 pool 的节点列表；`role=master` 的节点为该 pool 主，其余为 slave | — |
+| `pools[i][j].pool_rpc` | 该节点收 pool 内 RPC 的 `ip:port`（master 收 Vote，slave 收 ReplicateExec） | — |
+| `pools[i][j].enclave` | 该节点 tee-enclave 端点（`tcp_host`/`tcp_port` 或 `vsock_cid`/`vsock_port`）；缺省字段从旧 `enclave` 块继承 | — |
+
+### 角色与端口（单机多进程部署）
+
+每个节点是**独立 tee-host 进程**（config 的 `self` 不同），各占独立端口：
+
+| 角色 | tee-host `rpc.port`（收 SendTxs） | `enclave.server_tcp_port`（enclave 回连取状态） | `pool_rpc`（pool 内 RPC） | tee-enclave `listen` |
+|---|---|---|---|---|
+| master | 17178 | 5005 | 17100 | 50051 |
+| slave 1 | 17179 | 5006 | 17101 | 50052 |
+| slave 2 | 17180 | 5007 | 17102 | 50053 |
+
+- **master 的 `enclave_server`（5005）转发状态到 shard**；**slave 的 `enclave_server`（5006/5007）从 ReadContext 应答**（不转发分片）。
+- master 收到 `SendTxs`（来自 chain）才处理；slave 的 `rpc.port` 不应被 chain 路由（误路由时 `SendTxs` 返回 `Success:false`）。
+- chain 侧 `SendBlockTxsToTee` 的 `RpcEndPoint` 须指向 **master** 的 `rpc.port`（17178）。
+
+### 单节点回退
+
+删除 `enclave_pools` 段（或 `pools` 为空）→ 自动退化为 `m=1, c=1`（仅 master，无 slave、不捕获 ReadContext、不投票），等价原单 enclave 行为，不破坏存量配置。
+
+### 一键启动
+
+`scripts/start_enclave_pool.sh` 编译并拉起 shard 0 的 3 节点 pool（1 master + 2 slave，各 1 个 tee-enclave）：
+
+```bash
+bash scripts/start_enclave_pool.sh          # 起全部 6 个进程（3 tee-host + 3 tee-enclave）
+bash scripts/start_enclave_pool.sh build    # 仅编译
+```
+
+node0 直接用 `tee-host/config/config.yml`（master）；node1/node2 由脚本从 config.yml 派生（覆盖 `rpc.port`/`server_tcp_port`/`enclave.tcp_port`/`self.node_id`）。tee-enclave 用新增的 `-listen`/`-host` flag 覆盖监听/回连地址（执行行为不变，见下）。
+
+### 新增命令行参数
+
+tee-enclave 增加（`tee-enclave/main.go`，可选，便于多实例）：
+
+| 参数 | 默认 | 含义 |
+|---|---|---|
+| `-listen` | 空（用配置） | 覆盖 `tcp_listen`，如 `0.0.0.0:50052` |
+| `-host` | 空（用配置） | 覆盖 `host_tcp`（回连的 tee-host enclave_server），如 `127.0.0.1:5006` |
+
+tee-host 仍用 `-c` 指定配置文件（每节点一份，`self` 不同）。
+
+---
+
+## 10. 命令行参数
 
 ### sharding-blockchain（`main.go:32-40`）
 
@@ -271,7 +356,7 @@ tee-host 把 enclave ③ 上行的状态查询按 addr 路由到对应分片，�
 
 ---
 
-## 10. 速查：改一个东西，要动哪些文件
+## 11. 速查：改一个东西，要动哪些文件
 
 | 你想做的 | 改哪里 |
 |---|---|
@@ -284,3 +369,6 @@ tee-host 把 enclave ③ 上行的状态查询按 addr 路由到对应分片，�
 | 用显式 addr->分片映射 | tee-host `sharding.partition_file` 指向一个 `{addr: shardID}` JSON |
 | 改出块间隔/注入速度/数据集 | `paramsConfig.json`（`Block_Interval` / `InjectSpeed` / `DatasetFile` 等） |
 | 换合约 / 创世账户 | `alloc.json`（路径由 `paramsConfig.json: AllocFilePath` 指定） |
+| 启 enclave pool（复执+投票） | tee-host `enclave_pools`（`self` 定角色、`pools` 定拓扑、`quorum` 定 c）；每节点一份配置；详见 §9 |
+| 改 pool 法定人数 / 超时 | tee-host `enclave_pools.quorum` / `enclave_pools.timeout_sec` |
+| 改 pool 内 RPC 端口 | tee-host `enclave_pools.pools[i][j].pool_rpc`（master 收 Vote、slave 收 ReplicateExec） |

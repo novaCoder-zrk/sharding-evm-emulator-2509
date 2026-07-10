@@ -75,6 +75,20 @@ func ExecBlock(txsRlp [][]byte) ([][]byte, error) {
 	}
 }
 
+// ExecBlockOn 按指定 enclave 端点执行整块（供 enclave pool 的 master/slave 调用本节点 enclave）。
+// 与 ExecBlock 的区别：显式传入端点（来自 enclave_pools 配置中本节点的 Enclave），
+// 使 master/slave 各自连到自己的 tee-enclave。mode 取自 enclave_pools.mode。
+func ExecBlockOn(mode string, ep *conf.PoolEnclave, txsRlp [][]byte) ([][]byte, error) {
+	switch mode {
+	case "vsock":
+		return execBlockVsock(txsRlp, ep.VsockCID, ep.VsockPort)
+	case "tcp", "":
+		return execBlockTcp(txsRlp, ep.TcpHost, ep.TcpPort)
+	default:
+		return nil, fmt.Errorf("unknown enclave transport mode: %s", mode)
+	}
+}
+
 func execBlockVsock(txsRlp [][]byte, cid uint32, port uint32) ([][]byte, error) {
 	conn, err := grpc.Dial(
 		"",

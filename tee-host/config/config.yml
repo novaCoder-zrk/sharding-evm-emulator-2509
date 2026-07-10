@@ -35,3 +35,51 @@ sharding:
     - "127.0.0.1:12888"                 # shard 2, node0
     - "127.0.0.1:12889"                 # shard 3, node0
   partition_file: ""                    # 可选：addr->shardID 的 JSON 文件路径，留空则纯按 Addr2Shard 划分
+
+# enclave pool 配置：每分片一个 pool，pool 内 master-slave 复执 + 投票（见 ENCLAVE_POOL_DESIGN.md）。
+#
+# 拓扑：pools[shardID] 列出该分片 pool 的 m 个节点（1 master + m-1 slave）。
+# 一个 tee-host 进程 = pool 内一个节点；本进程身份由 self 指定（shard_id + node_id），
+# 据此决定自身角色、监听的 pool_rpc 地址、本节点 enclave 端点。
+#
+# master：执行块→捕获 ReadContext→广播 ReplicateExec 给 slave→收 Vote→达 c 票回推分片。
+# slave：收 ReplicateExec→从 ReadContext 复执→Vote 回 master。
+#
+# 多进程部署：每个节点一份配置（self 不同），各占不同 pool_rpc / enclave / enclave_server 端口。
+# 单节点回退：删除本段即退化为 m=1,c=1（仅 master，无 slave、不投票），等价单 enclave 行为。
+enclave_pools:
+  mode: tcp                  # pool 内 host 间通信：tcp | vsock
+  quorum: 2                  # c：法定人数（含 master）；c>m/2 诚实多数，强 BFT 取 ⌈2m/3⌉+1。缺省=⌊m/2⌋+1
+  timeout_sec: 5             # master 等票超时（秒）
+  self:                      # 本进程身份：pools[self.shard_id][self.node_id]
+    shard_id: 0
+    node_id: 0
+  pools:                     # index = shardID，每元素是该分片 pool 的节点列表（m 个）
+    -                        # shard 0 pool（m=3：1 master + 2 slave）
+      - role: master
+        pool_rpc: "127.0.0.1:17100"   # 本节点收 ReplicateExec/Vote 的 gRPC 地址
+        enclave:                       # 本节点 tee-enclave 端点
+          tcp_host: 127.0.0.1
+          tcp_port: "50051"
+      - role: slave
+        pool_rpc: "127.0.0.1:17101"
+        enclave:
+          tcp_host: 127.0.0.1
+          tcp_port: "50052"
+      - role: slave
+        pool_rpc: "127.0.0.1:17102"
+        enclave:
+          tcp_host: 127.0.0.1
+          tcp_port: "50053"
+    -                        # shard 1 pool（m=2：1 master + 1 slave）
+      - role: master
+        pool_rpc: "127.0.0.1:17110"
+        enclave:
+          tcp_host: 127.0.0.1
+          tcp_port: "50061"
+      - role: slave
+        pool_rpc: "127.0.0.1:17111"
+        enclave:
+          tcp_host: 127.0.0.1
+          tcp_port: "50062"
+    # shard 2/3 未显式配置 -> 复用 shard 0 的 pool（共享其 enclaves）

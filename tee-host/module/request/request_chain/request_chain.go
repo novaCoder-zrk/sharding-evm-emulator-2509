@@ -19,7 +19,7 @@ import (
 
 
 // PutRWTx 把 TEE 产出的 RWSetTx 回推到源分片（调用 SendTxs 的分片）的 rpc_server。
-// shardID 由 block_pool 从 TxsRequest.shard_id 透传而来；越界/未配置端点返回明确错误。
+// shardID 由 enclave_pool 从 TxsRequest.shard_id 透传而来；越界/未配置端点返回明确错误。
 func PutRWTx(rwTxBytes []byte, shardID int) error {
 
 	address := partition.GlobalMap.GetShardEndpointByShardID(shardID)

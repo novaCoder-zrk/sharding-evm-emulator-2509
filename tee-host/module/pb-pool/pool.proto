@@ -1,0 +1,46 @@
+// pool.proto — enclave pool 内 master ↔ slave 的复执 / 投票 RPC。
+//
+// 这是 tee-host ↔ tee-host 的内部协议（与 enclave 侧 proto 无关，enclave 侧零改动）：
+//   - master 把待复执的块（txs + ReadContext）广播给 slave：ReplicateExec
+//   - slave 复执后把结果 hash 投回 master：Vote
+//
+// 学术验证项目，不追求生产级 BFT 安全。
+syntax = "proto3";
+
+option go_package = "tee-host/module/pb-pool-go";
+
+package pbpool;
+
+// PoolRpc pool 内 master 与 slave 之间的 gRPC 服务。
+// master 侧实现 Vote（收 slave 投票），slave 侧实现 ReplicateExec（收 master 广播）。
+// 同一个二进制按本节点角色注册对应的服务方法。
+service PoolRpc {
+  // master → slave：广播待复执的块（txs + ReadContext）。
+  rpc ReplicateExec(ReplicateExecRequest) returns (ReplicateExecAck);
+  // slave → master：投票（复执结果 hash）。
+  rpc Vote(VoteRequest) returns (VoteAck);
+}
+
+// ReplicateExecRequest master 广播给 slave 的复执请求。
+message ReplicateExecRequest {
+  string block_id        = 1;  // = masterRWSetTxList 的 BlockID
+  repeated bytes txs_rlp = 2;  // 块内所有 CSCTx 的 RLP
+  bytes read_context     = 3;  // 序列化的 ReadContext（state+account+code 冷读，JSON）
+  string master_hash     = 4;  // H_m，供 slave 自检/日志（权威比对仍在 master）
+  int64 source_shard_id  = 5;  // 透传，仅日志用
+}
+
+message ReplicateExecAck {
+  bool accepted = 1;  // slave 是否接受该复执任务
+}
+
+// VoteRequest slave 投回 master 的投票。
+message VoteRequest {
+  string block_id  = 1;  // 对应 ReplicateExecRequest.block_id
+  string slave_hash = 2; // H_s = hash(canonicalJSON(slaveRWSetTxList)，去掉 Sign)
+  bool ok           = 3; // 复执是否成功（false = abstain，不计入法定人数）
+}
+
+message VoteAck {
+  bool received = 1;  // master 是否收到该投票
+}

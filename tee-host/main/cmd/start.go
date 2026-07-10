@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"tee-host/module/conf"
+	"tee-host/module/enclave_pool"
 	"tee-host/module/partition"
 	"tee-host/module/server/chain_server"
 	"tee-host/module/server/enclave_server"
@@ -46,6 +47,18 @@ func mainStart() {
 	// 默认按 Addr2Shard 划分；若配置了 partition_file 则加载显式映射覆盖。
 	initPartition()
 
+	// 按本节点角色（master/slave）初始化 enclave pool。
+	// master：启 PoolExecutor（收 Vote + 串行执行块 + 广播复执）；slave：启 ReplicaServer（收 ReplicateExec）。
+	poolRuntime, err := enclave_pool.InitFromConfig()
+	if err != nil {
+		cliLog.Errorf("enclave pool init failed, %s", err.Error())
+		return
+	}
+	if err := poolRuntime.Start(); err != nil {
+		cliLog.Errorf("enclave pool start failed, %s", err.Error())
+		return
+	}
+
 	chainServer, err := chain_server.NewRpcServer()
 	if err != nil {
 		cliLog.Errorf("chain server init failed, %s", err.Error())
@@ -82,6 +95,7 @@ func mainStart() {
 	}
 	chainServer.Stop()
 	enclaveServer.Stop()
+	poolRuntime.Stop()
 	cliLog.Info("All is stopped!")
 }
 

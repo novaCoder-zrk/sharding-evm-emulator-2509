@@ -57,7 +57,7 @@ func (c *Consumer) processTx(tx txpool.TxData) {
 
 
 	// NOTE: tx_consumer 为遗留/未启用路径（NewConsumer 无调用方），不经 SendTxs，
-	// 故无源分片上下文；暂回推到 shard 0。活跃路径见 block_pool（SourceShardID 透传）。
+	// 故无源分片上下文；暂回推到 shard 0。活跃路径见 enclave_pool（SourceShardID 透传）。
 	if err := request_chain.PutRWTx(rw_tx, 0); err != nil {
 		fmt.Println("PutRWTx failed:", err)
 	}

@@ -2,7 +2,7 @@ package chain_handler
 
 import (
 	"context"
-	"tee-host/module/block_pool"
+	"tee-host/module/enclave_pool"
 	"tee-host/module/pb-go/common"
 	"fmt"
 	"net"
@@ -52,8 +52,9 @@ func (h *Handler) AddNum(ctx context.Context, req *common.AddNumRequest) (*commo
 }
 
 // SendTxs 接收一个区块中所有需要 TEE 执行的跨分片合约交易
-// 将区块任务提交到 BlockPool 后立即返回，不阻塞调用方。
-// RWSetTx 由 BlockPool worker 异步处理完毕后通过 PutRWTx 推回分片。
+// 将区块任务提交到本节点的 enclave pool 执行器后立即返回，不阻塞调用方。
+// RWSetTx 由 pool（master 收齐 c 票后）通过 PutRWTx 推回分片。
+// 本进程为 slave 时 Submit 返回 false（slave 不接收 shard 的 SendTxs，属部署误路由）。
 func (h *Handler) SendTxs(ctx context.Context, req *common.TxsRequest) (*common.TxsResponse, error) {
 	h.printRequest(ctx, "SendTxs", fmt.Sprintf("blockNumber=%d, csctxRoot=%x, txCount=%d",
 		req.BlockNumber, req.CsctxRoot, len(req.TxsRlp)))
@@ -65,16 +66,22 @@ func (h *Handler) SendTxs(ctx context.Context, req *common.TxsRequest) (*common.
 		}, nil
 	}
 
-	// 提交到区块池，后台异步处理
-	task := &block_pool.BlockTask{
+	// 提交到 enclave pool 执行器（master 进程），后台异步处理
+	task := &enclave_pool.BlockTask{
 		BlockNumber:   req.BlockNumber,
 		CsctxRoot:     req.CsctxRoot,
 		TxsRlp:        req.TxsRlp,
 		SourceShardID: int(req.ShardId), // 源分片 ID，PutRWTx 据此回推 RWSetTx 到源分片
 	}
-	block_pool.GlobalBlockPool.Submit(task)
+	if !enclave_pool.Submit(task) {
+		h.log.Errorf("Block %d: this node is not a master (no executor), SendTxs rejected", req.BlockNumber)
+		return &common.TxsResponse{
+			Success:    false,
+			ReceiveCnt: 0,
+		}, nil
+	}
 
-	h.log.Infof("Block %d: %d CSCTxs submitted to block pool",
+	h.log.Infof("Block %d: %d CSCTxs submitted to enclave pool",
 		req.BlockNumber, len(req.TxsRlp))
 
 	return &common.TxsResponse{
