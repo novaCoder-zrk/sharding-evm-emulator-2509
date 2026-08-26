@@ -46,7 +46,7 @@ func SendBlockTxsToTee(blockNumber uint64, csctxRoot []byte, txs []*types.Transa
 		return
 	}
 
-	address := params.RpcEndPoint
+	address := params.TeeEndPointForShard(params.ShardID) // 本分片 enclave pool 的 major 入口
 
 	conn, err := grpc.Dial(address, grpc.WithInsecure())
 	if err != nil {

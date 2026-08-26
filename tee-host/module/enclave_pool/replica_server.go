@@ -122,6 +122,8 @@ func (s *ReplicaServer) ReplicateExec(ctx context.Context, req *pbpool.Replicate
 	}
 	match := hs == req.GetMasterHash()
 	s.log.Infof("[slave] block %s: exec done, H_s=%s, match=%v", blockID, shortHash(hs), match)
+	fmt.Printf("[Demo] Enclave pool guardian: re-executed block %s (source_shard=%d), rwset hash match=%v, voting agree\n",
+		blockID[:16], req.GetSourceShardId(), match)
 	s.vote(blockID, hs, true)
 
 	return &pbpool.ReplicateExecAck{Accepted: true}, nil

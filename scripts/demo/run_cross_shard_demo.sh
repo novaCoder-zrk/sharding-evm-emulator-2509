@@ -26,6 +26,15 @@ echo "==> [0/6] 编译组件（首次较慢）"
 ENCLAVE_BIN="$ROOT/tee-enclave/tee-enclave"
 HOST_BIN="$ROOT/tee-host/tee-host"
 
+echo "==> [0.5/6] 归一化链侧 tee-host 入口（单 pool：两分片都指向 17178）"
+python3 - "$ROOT/sharding-blockchain/paramsConfig.json" <<'PYEOF'
+import json, sys
+p = sys.argv[1]
+cfg = json.load(open(p))
+cfg["TeeRpcEndPoints"] = ["127.0.0.1:17178", "127.0.0.1:17178"]
+json.dump(cfg, open(p, "w"), indent=2)
+PYEOF
+
 echo "==> [1/6] 清理端口与旧状态（仅 demo 用到的 chainDB S*_N0/N1 与日志目录）"
 for port in 50051 17178 5005 12886 12887 32217 32227 32317 32327 38800; do
   fuser -k "$port/tcp" >/dev/null 2>&1 || true

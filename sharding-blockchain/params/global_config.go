@@ -50,6 +50,11 @@ var (
 	EnvFilePath = "./env.json"
 	AllocFilePath =  "./alloc.json"
 	RpcEndPoint = "localhost:17178" // tee-host rpc endpoint, used by rpcmodule.SendBlockTxsToTee to send CSCTxs to tee-host
+
+	// TeeRpcEndPoints 每分片的 tee-host（enclave pool major 节点）入口，下标 = shardID。
+	// 论文设计：每个 shard 对应一个 enclave pool，本分片的 CSCTx 发往本分片 pool 的 major。
+	// 为空时回退到单一 RpcEndPoint（兼容单 pool 部署）。
+	TeeRpcEndPoints []string
 )
 
 // network layer
@@ -90,6 +95,8 @@ type globalConfig struct {
 	AllocFilePath string `json:"AllocFilePath"` // the path of alloc.json
 
 	RpcEndPoint string `json:"RpcEndPoint"` // the rpc endpoint of geth
+
+	TeeRpcEndPoints []string `json:"TeeRpcEndPoints"` // 每分片 tee-host 入口（enclave pool major），下标=shardID；可空
 }
 
 func ReadConfigFile() {
@@ -144,4 +151,14 @@ func ReadConfigFile() {
 	EnvFilePath = config.EnvFilePath
 	AllocFilePath = config.AllocFilePath
 	RpcEndPoint = config.RpcEndPoint
+	TeeRpcEndPoints = config.TeeRpcEndPoints
+}
+
+// TeeEndPointForShard 返回指定分片应拨的 tee-host 入口：
+// 优先 TeeRpcEndPoints[shardID]（每分片独立 enclave pool），越界/未配置回退 RpcEndPoint。
+func TeeEndPointForShard(shardID int) string {
+	if shardID >= 0 && shardID < len(TeeRpcEndPoints) && TeeRpcEndPoints[shardID] != "" {
+		return TeeRpcEndPoints[shardID]
+	}
+	return RpcEndPoint
 }

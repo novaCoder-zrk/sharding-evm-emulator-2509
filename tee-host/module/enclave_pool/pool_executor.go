@@ -181,11 +181,13 @@ func (e *PoolExecutor) processBlock(task *BlockTask) {
 		e.log.Errorf("[master] block %d: hash failed: %v", task.BlockNumber, err)
 		return
 	}
-	
+
 	blockID := extractBlockID(rwList, task.BlockNumber)
 	e.log.Infof("[master] block %d: exec done, blockID=%s, H_m=%s, readctx(state=%d,acct=%d,code=%d)",
 		task.BlockNumber, blockID, shortHash(hm),
 		len(readCtx.StateReads), len(readCtx.AccountReads), len(readCtx.CodeReads))
+	fmt.Printf("[Demo] Enclave pool master: executed block %d (source_shard=%d, pool m=%d c=%d), captured %d state reads, broadcasting to %d guardians for replay verification\n",
+		task.BlockNumber, task.SourceShardID, e.m, e.c, len(readCtx.StateReads)+len(readCtx.AccountReads), len(e.slaves))
 
 	// 注册 pending，收投票
 	pb := &pendingBlock{
@@ -236,6 +238,8 @@ func (e *PoolExecutor) processBlock(task *BlockTask) {
 	bwg.Wait()
 
 	if committed {
+		fmt.Printf("[Demo] Enclave pool: block %d quorum reached (%d/%d votes), pushing RWSetTx back to shard %d\n",
+			task.BlockNumber, pb.agreed, e.c, task.SourceShardID)
 		e.pushback(rwList, task)
 	} else {
 		e.log.Warnf("[master] block %d: NOT committed (agreed=%d/%d, disagreed=%d), no pushback",

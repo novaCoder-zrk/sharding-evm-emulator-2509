@@ -7,6 +7,7 @@ GNN/baselines/__pycache__/
 GNN/__pycache__
 # 跨分片 TEE demo 运行产物（源码与资产照常提交，日志/二进制不入库）
 scripts/demo/logs/
+scripts/demo/logs-pool/
 default.log*
 sharding-blockchain/bc-demo
 tee-enclave/tee-enclave

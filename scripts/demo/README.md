@@ -1,12 +1,25 @@
 # 跨分片 TEE Demo
 
-一键运行（在仓库根目录）：
+两个版本任选（在仓库根目录）：
 
 ```bash
-bash scripts/demo/run_cross_shard_demo.sh
+bash scripts/demo/run_cross_shard_demo.sh        # 单 enclave 版（每分片 1 个 enclave，m=1 回退）
+bash scripts/demo/run_cross_shard_demo_pool.sh   # enclave pool 版（论文 §IV-C：每分片 1 major + 1 guardian，c=2）
 ```
 
-流程：账户映射 → 交易注入 → 分片跨分片检测 → 转发 tee-host/enclave → enclave 从对应分片拉取 code/state → 无状态 EVM 执行 → RWSetTx 回推 → OCC 锁定提交 → 状态查询验证。
+流程：账户映射 → 交易注入 → 分片跨分片检测 → 转发本分片 enclave pool → major 执行并捕获 ReadContext → guardian 复执验证投票 → quorum 达成后 RWSetTx 回推 → OCC 锁定提交 → 状态查询验证。
+
+## enclave pool 版拓扑（每分片 m=2, c=2）
+
+| 分片 | 节点 | tee-host rpc | enclave_server | pool_rpc | tee-enclave |
+|---|---|---|---|---|---|
+| shard0 | major | 17178 | 5005 | 17100 | 50051 |
+| shard0 | guardian | 17179 | 5006 | 17101 | 50052 |
+| shard1 | major | 17188 | 5015 | 17110 | 50061 |
+| shard1 | guardian | 17189 | 5016 | 17111 | 50062 |
+
+- 链侧通过 `paramsConfig.json` 的 `TeeRpcEndPoints`（下标=shardID）把各分片 CSCTx 发往本分片 pool 的 major；两个脚本启动时都会自动设置该字段，可交替运行。
+- pool 验证标记：`Enclave pool master: executed block`（major 执行+广播）、`Enclave pool guardian: re-executed block ... match=true`（guardian 复执一致）、`Enclave pool: block N quorum reached (2/2 votes)`（法定人数达成回推）。
 
 ## 组件与端口
 

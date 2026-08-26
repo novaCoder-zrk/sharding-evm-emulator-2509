@@ -1,0 +1,63 @@
+# 跨分片 TEE demo —— shard1 enclave pool 的 guardian 节点（m=2, c=2）
+# 论文 §IV-C：每个 shard 一个 enclave pool；major 执行 CSCTx 并捕获 ReadContext，
+# 广播给 guardian 复执验证，收齐 quorum 票后把 RWSetTx 回推源分片。
+# 链侧 shard0 的 TeeRpcEndPoints 指向本进程 rpc 端口 17178。
+
+rpc:
+  port: 17189
+  restful:
+    max_resp_body_size: 10
+  max_send_msg_size: 10
+  max_recv_msg_size: 10
+
+contract:
+  contract_name: documentStore
+
+enclave:
+  mode: tcp
+  tcp_host: 127.0.0.1
+  tcp_port: "50062"                  # 本节点的 tee-enclave（guardian）
+  vsock_cid: 4
+  vsock_port: 50051
+  server_tcp_host: 0.0.0.0
+  server_tcp_port: 5016              # 本节点 enclave_server：本节点 enclave 回连查状态
+  server_vsock_port: 5016
+
+sharding:
+  shard_num: 2
+  shard_endpoints:
+    - "127.0.0.1:12886"              # shard 0, node0
+    - "127.0.0.1:12887"              # shard 1, node0
+  partition_file: ""
+
+# enclave pool 拓扑：pools[shardID] = 该分片 pool 的节点列表；self 指定本进程身份
+enclave_pools:
+  mode: tcp
+  quorum: 2                          # c=2：major + 1 guardian 全体同意（最小有效 pool）
+  timeout_sec: 15
+  self:
+    shard_id: 1
+    node_id: 1                       # pools[1][1] = guardian
+  pools:
+    -                                # shard 0 pool（m=2：1 major + 1 guardian）
+      - role: master
+        pool_rpc: "127.0.0.1:17100"
+        enclave:
+          tcp_host: 127.0.0.1
+          tcp_port: "50062"
+      - role: slave
+        pool_rpc: "127.0.0.1:17101"
+        enclave:
+          tcp_host: 127.0.0.1
+          tcp_port: "50052"
+    -                                # shard 1 pool（m=2）
+      - role: master
+        pool_rpc: "127.0.0.1:17110"
+        enclave:
+          tcp_host: 127.0.0.1
+          tcp_port: "50061"
+      - role: slave
+        pool_rpc: "127.0.0.1:17111"
+        enclave:
+          tcp_host: 127.0.0.1
+          tcp_port: "50062"
