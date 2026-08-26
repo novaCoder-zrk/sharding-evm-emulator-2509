@@ -73,6 +73,9 @@ func SendBlockTxsToTee(blockNumber uint64, csctxRoot []byte, txs []*types.Transa
 		ShardId:     int64(params.ShardID), // 源分片 ID，tee-host 据此把 RWSetTx 经 PutRWTx 回推到本分片
 	}
 
+	fmt.Printf("[Demo] Forward transaction request to enclave: source_shard=%d block=%d cnt=%d endpoint=%s\n",
+		params.ShardID, blockNumber, len(txrlp), address)
+
 	resp, err := client.SendTxs(context.Background(), request)
 	if err != nil {
 		log.Fatalf("Error calling SendTxs: %v", err)

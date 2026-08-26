@@ -1,0 +1,12 @@
+{
+  "counter_a": "0x71029c38d7bd3afc821e760bafc05582fd3f615e",
+  "counter_b": "0x00000000000000005eed7fc8b076beef00000001",
+  "counter_c": "0x00000000000000005eedf6928386beef00000000",
+  "user_a": "0x00000000000000005eed285acd44beef00000000",
+  "user_b": "0x00000000000000005eed0757fbc4beef00000001",
+  "deployer": "0x00000000000000005eedb39ed3c4beef00000000",
+  "selectors": {
+    "increment": "d09de08a",
+    "add": "1003e2d2"
+  }
+}

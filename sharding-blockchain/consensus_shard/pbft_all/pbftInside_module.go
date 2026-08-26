@@ -88,6 +88,11 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 			// Addr2Shard("") -> ParseUint panic；其路由靠 RWSendShard/RWRecvShard + 每 state 的分区。
 			// SendTee 对 RWSetTx 无意义（RawTx 为 nil），但其 SendTee=false，下方 SendTee 分支自然跳过。
 			if tx.RWSetTx == nil {
+				if tx.Recipient == "" {
+					// 合约部署交易（to=nil）：无目标分片，仅在本分片本地执行，
+					// 不参与 ssid/rsid 跨分片中继分类（Get_PartitionMap("") 会 panic）。
+					interShardTxs = append(interShardTxs, tx)
+				} else {
 				ssid := rphm.pbftNode.CurChain.Get_PartitionMap(tx.Sender)
 				rsid := rphm.pbftNode.CurChain.Get_PartitionMap(tx.Recipient)
 				if !tx.Relayed && ssid != rphm.pbftNode.ShardID {
@@ -108,11 +113,16 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 						interShardTxs = append(interShardTxs, tx)
 					}
 				}
+				}
 			}
-			
+
 			if tx.SendTee {
 				// need to inform the tee to excute this tx
-				teeTxs = append(teeTxs, tx.RawTx)
+				// 只有发送方所在分片才向 TEE 提交：跨分片合约交易会被 relay 到目标分片，
+				// 中继副本（其 ShardID != 发送方分片）不得重复提交，否则 enclave 重复执行。
+				if rphm.pbftNode.CurChain.Get_PartitionMap(tx.Sender) == rphm.pbftNode.ShardID {
+					teeTxs = append(teeTxs, tx.RawTx)
+				}
 			}
 			if tx.RWSetTx != nil {
 				switch {
@@ -192,6 +202,8 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 						}
 						rphm.pbftNode.CurChain.WriteAccountIfNewer(account.Addr, account.Nonce, account.Balance, tx.RWSetTx.TxIdx, tx.RWSetTx.BlockID)
 					}
+					fmt.Printf("[Demo] Cross shard transaction finalized: txHash=%x committed on shard %d (writes=%d reads=%d accounts=%d)\n",
+						tx.TxHash, rphm.pbftNode.ShardID, len(tx.RWSetTx.WriteSet), len(tx.RWSetTx.ReadSet), len(tx.RWSetTx.Accounts))
 				case tx.RevertRW:
 					// do the unlock action
 					for _, rs := range tx.RWSetTx.ReadSet  {

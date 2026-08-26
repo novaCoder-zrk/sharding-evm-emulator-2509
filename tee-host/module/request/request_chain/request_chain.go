@@ -53,6 +53,7 @@ func GetState(addr string, key string) (string, error){
 		return "", fmt.Errorf("GetState: no rpc endpoint for shard of addr %s (shard_num=%d, endpoints=%d)",
 			addr, partition.GlobalMap.ShardNum, len(partition.GlobalMap.ShardEndpoints))
 	}
+	fmt.Printf("[Demo] Fetching state from shard: addr=%s key=%s -> %s\n", addr, key, address)
 
 	conn, err := grpc.Dial(address, grpc.WithInsecure())
 	if err != nil {
@@ -81,6 +82,7 @@ func GetAccount(addr string) ( *common.Account, error){
 		return nil, fmt.Errorf("GetAccount: no rpc endpoint for shard of addr %s (shard_num=%d, endpoints=%d)",
 			addr, partition.GlobalMap.ShardNum, len(partition.GlobalMap.ShardEndpoints))
 	}
+	fmt.Printf("[Demo] Fetching state from shard (account): addr=%s -> %s\n", addr, address)
 	conn, err := grpc.Dial(address, grpc.WithInsecure())
 	if err != nil {
 		return  nil, err
@@ -108,6 +110,8 @@ func GetCode(addr string) ([]byte, error){
 		return nil, fmt.Errorf("GetCode: no rpc endpoint for shard of addr %s (shard_num=%d, endpoints=%d)",
 			addr, partition.GlobalMap.ShardNum, len(partition.GlobalMap.ShardEndpoints))
 	}
+	fmt.Printf("[Demo] Fetching contract code from shard: addr=%s -> %s (code_shard=%d)\n",
+		addr, address, partition.Addr2Shard(addr, partition.GlobalMap.ShardNum))
 	conn, err := grpc.Dial(address, grpc.WithInsecure())
 	if err != nil {
 		return  nil, err

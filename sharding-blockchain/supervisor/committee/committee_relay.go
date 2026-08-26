@@ -75,6 +75,11 @@ func (rthm *RelayCommitteeModule) txSending(txlist []*core.Transaction) {
 		}
 		tx := txlist[idx]
 		sendersid := uint64(utils.Addr2Shard(tx.Sender))
+		fmt.Printf("[Demo] Account mapped to shard: account=%s -> shard=%d (rule: last8hex(addr) %% ShardNum)\n", tx.Sender, sendersid)
+		if tx.Recipient != "" {
+			rsid := uint64(utils.Addr2Shard(tx.Recipient))
+			fmt.Printf("[Demo] Account mapped to shard: account=%s -> shard=%d\n", tx.Recipient, rsid)
+		}
 		sendToShard[sendersid] = append(sendToShard[sendersid], tx)
 	}
 }

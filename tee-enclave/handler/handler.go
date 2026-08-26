@@ -118,6 +118,7 @@ func (h *Handler) PutTx(ctx context.Context, req *common.PutTxRequest) (*common.
 // 依赖在全部 tx 执行完后由 rwset.EndBlock 汇总，再回填到各 rwTx.Deps，最后逐笔签名。
 func (h *Handler) ExecBlock(ctx context.Context, req *common.ExecBlockRequest) (*common.ExecBlockResponse, error) {
 	h.printRequest(ctx, "ExecBlock", fmt.Sprintf("txCount=%d", len(req.GetTxsRlp())))
+	fmt.Printf("[Demo] Enclave received request: ExecBlock txCount=%d\n", len(req.GetTxsRlp()))
 	if len(req.GetTxsRlp()) == 0 {
 		return &common.ExecBlockResponse{}, nil
 	}
@@ -195,11 +196,13 @@ func (h *Handler) ExecBlock(ctx context.Context, req *common.ExecBlockRequest) (
 
 	// 逐笔签名 + marshal（同 PutTx 的签名方式：签名覆盖含 TxHash/ReadSet/WriteSet/Accounts/Deps 的 JSON）
 	out := make([][]byte, 0, len(rwTxs))
+	okCnt := 0
 	for _, rw := range rwTxs {
 		if rw == nil {
 			out = append(out, nil)
 			continue
 		}
+		okCnt++
 		b, err := json.Marshal(rw)
 		if err != nil {
 			return nil, err
@@ -215,6 +218,8 @@ func (h *Handler) ExecBlock(ctx context.Context, req *common.ExecBlockRequest) (
 		}
 		out = append(out, b)
 	}
+	fmt.Printf("[Demo] TEE execution completed: ExecBlock txCount=%d rwsetCount=%d blockID=%s\n",
+		len(req.GetTxsRlp()), okCnt, blockID[:16])
 	return &common.ExecBlockResponse{RwTxBytes: out}, nil
 }
 

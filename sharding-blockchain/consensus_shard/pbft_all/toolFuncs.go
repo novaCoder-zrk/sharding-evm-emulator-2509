@@ -117,13 +117,24 @@ func (p *PbftConsensusNode) RelayMsgSend() {
 	}
 
 	for sid := uint64(0); sid < p.pbftChainConfig.ShardNums; sid++ {
-		if sid == p.ShardID {
-			continue
-		}
 		relay := message.Relay{
 			Txs:           p.CurChain.Txpool.RelayPool[sid],
 			SenderShardID: p.ShardID,
 			SenderSeq:     p.sequenceID,
+		}
+		if sid == p.ShardID {
+			// 本分片也是中继目标时不能跳过：RWSetTx 锁请求/回执/CommitRw 扇出的
+			// 目标分片集合含源分片自身（发送者账户在源分片），若丢弃自寻址副本，
+			// Locked[txHash][self] 永远无法置位，lock-then-commit 将死锁。
+			// 本地回环等价 handleRelay 的入池动作，副本随下一块进入共识继续推进状态机。
+			if len(relay.Txs) > 0 {
+				p.CurChain.Txpool.AddTxs2Pool(relay.Txs)
+				p.seqMapLock.Lock()
+				p.seqIDMap[sid] = relay.SenderSeq
+				p.seqMapLock.Unlock()
+				p.pl.Plog.Printf("S%dN%d : looped back %d relay txs to self\n", p.ShardID, p.NodeID, len(relay.Txs))
+			}
+			continue
 		}
 		rByte, err := json.Marshal(relay)
 		if err != nil {

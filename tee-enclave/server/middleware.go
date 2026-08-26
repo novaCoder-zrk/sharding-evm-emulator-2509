@@ -79,10 +79,16 @@ func GetClientAddr(ctx context.Context) string {
 //  @return grpc.UnaryServerInterceptor
 func BlackListInterceptor() grpc.UnaryServerInterceptor {
 
-	blackIps := conf.Config.RpcConfig.BlackList
-
 	return func(ctx context.Context, req interface{}, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (
 		interface{}, error) {
+
+		// tee-host/module/conf.Config 只在 tee-host 进程内初始化；
+		// 本拦截器也被 tee-enclave 复用（其进程不加载该全局配置），
+		// 因此每次请求时惰性读取并做 nil 防护，避免启动期空指针 panic。
+		var blackIps []string
+		if c := conf.Config; c != nil && c.RpcConfig != nil {
+			blackIps = c.RpcConfig.BlackList
+		}
 
 		ipAddr := getClientIp(ctx)
 		for _, blackIp := range blackIps {

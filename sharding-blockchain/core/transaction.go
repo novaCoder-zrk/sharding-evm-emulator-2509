@@ -95,9 +95,15 @@ func DecodeTx(to_decode []byte) *Transaction {
 
 // new a transaction
 func NewTransaction(rawTx *types.Transaction) *Transaction {
+	// to=nil 的合约部署交易没有接收方；Recipient 置空串，
+	// 共识分类（pbftInside_module）对空 Recipient 走本地执行分支。
+	recipient := ""
+	if rawTx.To() != nil {
+		recipient = rawTx.To().Hex()
+	}
 	tx := &Transaction{
 		Sender:    rawTx.From().Hex(),
-		Recipient: rawTx.To().Hex(),
+		Recipient: recipient,
 		Nonce:     rawTx.Nonce(),
 		Value:    rawTx.Value(),
 		Time:      time.Now(),

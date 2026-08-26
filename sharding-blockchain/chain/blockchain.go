@@ -56,6 +56,11 @@ func GetTxTreeRoot(txs []*core.Transaction) []byte {
 
 	rawTxs := make(types.Transactions, 0)
 	for _, tx := range txs {
+		if tx.RawTx == nil {
+			// RWSetTx 伪交易（PutRWTx 注入，仅携带读写集）没有原始 geth 交易，
+			// 不参与普通 TxRoot 计算；其身份由 TxHash 索引进入 OCC 流程。
+			continue
+		}
 		rawTxs = append(rawTxs, tx.RawTx)
 	}
 	hash := types.DeriveSha(rawTxs, trie.NewStackTrie(nil))
@@ -232,8 +237,7 @@ func NewBlockChain(cc *params.ChainConfig) (*BlockChain, error) {
 		BaseFee:          big.NewInt(1),
 	}
 
-	//evm := core.BuildEvm(*env, statedb, ethConfig, vmConfig, params.ShardNum)
-	evm := core.BuildEvm(*env, statedb, ethConfig, vmConfig, 2)
+	evm := core.BuildEvm(*env, statedb, ethConfig, vmConfig, params.ShardNum)
 
 	bc := &BlockChain{
 		ChainConfig:  cc,
@@ -345,11 +349,29 @@ func (bc *BlockChain) ApplyTransaction(txs []*core.Transaction, height uint64) (
 			receiverIn = true
 		}
 		// 这里标识了交易是在哪里被执行的
-		code := bc.Statedb.GetCode(*tx.To())
+		// to=nil 的合约部署交易没有接收方地址，GetCode 会 nil 解引用；
+		// 部署交易走下方 ApplyMessage 的 create 路径（msg.To == nil）。
+		isDeploy := tx.To() == nil
+		code := []byte(nil)
+		if !isDeploy {
+			code = bc.Statedb.GetCode(*tx.To())
+		}
 
 
 		if senderIn {
-			if len(code) <= 0 {   
+			// 顶层跨分片合约调用检测：发送方与接收方（合约）不在同一分片时不本地执行，
+			// 标记 SendTee 交由共识提交阶段统一转发 tee-host/enclave 执行。
+			// （opCall 的 ErrCrossShardCall 只覆盖合约内部的 CALL 跨分片；
+			//   用户账户直接跨分片调用合约走的是这里。）
+			if !isDeploy && len(code) > 0 &&
+				bc.Get_PartitionMap(tx.From().Hex()) != bc.Get_PartitionMap(tx.To().Hex()) {
+				t.SendTee = true
+				fmt.Printf("[Demo] Detected cross shard transaction: tx=%s from=%s(shard %d) -> to=%s(shard %d), source_shard=%d\n",
+					tx.Hash().Hex(), tx.From().Hex(), bc.Get_PartitionMap(tx.From().Hex()),
+					tx.To().Hex(), bc.Get_PartitionMap(tx.To().Hex()), bc.ChainConfig.ShardID)
+				continue
+			}
+			if len(code) <= 0 && !isDeploy {
 				// Convert *big.Int to *uint256.Int
 				value, overflow := uint256.FromBig(tx.Value())
 				if overflow {
@@ -376,6 +398,9 @@ func (bc *BlockChain) ApplyTransaction(txs []*core.Transaction, height uint64) (
 					if msgResult.Err == vm.ErrCrossShardCall {
 						// modify the transaction type and send it to the TEE for execution
 						t.SendTee = true // 将这个交易标记为 需要发送到TEE执行
+						fmt.Printf("[Demo] Detected cross shard transaction: tx=%s from=%s(shard %d) -> to=%s(shard %d), source_shard=%d\n",
+							tx.Hash().Hex(), tx.From().Hex(), bc.Get_PartitionMap(tx.From().Hex()),
+							tx.To().Hex(), bc.Get_PartitionMap(tx.To().Hex()), bc.ChainConfig.ShardID)
 					}
 					bc.Statedb.RevertToSnapshot(snapshot)
 					fmt.Println("rejected tx", "index", i, "hash", tx.Hash(), "from", msg.From, "error", err)

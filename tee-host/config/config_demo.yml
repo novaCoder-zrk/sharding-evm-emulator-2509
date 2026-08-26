@@ -1,0 +1,35 @@
+# 跨分片 TEE demo 配置：2 个分片 + 单 enclave（无 enclave_pools 段 => m=1,c=1 单节点回退）
+# 用法：./tee-host start -c ./config/config_demo.yml
+
+# rpc服务配置
+rpc:
+  port: 17178                        # chain_server 监听端口（接收 sharding-blockchain SendTxs）
+  restful:
+    max_resp_body_size: 10
+  max_send_msg_size: 10
+  max_recv_msg_size: 10
+
+contract:
+  contract_name: documentStore
+
+# tee-host ↔ tee-enclave 通信配置（本地 demo 用 tcp）
+enclave:
+  mode: tcp
+  tcp_host: 127.0.0.1                # host->enclave TCP：enclave 地址
+  tcp_port: "50051"                  # host->enclave TCP：enclave 端口
+  vsock_cid: 4
+  vsock_port: 50051
+  server_tcp_host: 0.0.0.0           # enclave_server TCP：监听 host（供 enclave 回连查状态）
+  server_tcp_port: 5005
+  server_vsock_port: 5005
+
+# 分片路由配置：demo 只跑 shard0 / shard1，链侧 node0 分别监听 12886 / 12887
+sharding:
+  shard_num: 2
+  shard_endpoints:
+    - "127.0.0.1:12886"              # shard 0, node0
+    - "127.0.0.1:12887"              # shard 1, node0
+  partition_file: ""                 # 纯按 Addr2Shard（地址末 8 hex mod shard_num）划分，与链侧一致
+
+# 注意：刻意不配置 enclave_pools —— InitFromConfig 会合成单节点 pool（仅 master，不投票），
+# 等价于传统单 enclave 行为。多进程 master-slave 投票拓扑见 config.yml + scripts/start_enclave_pool.sh。
