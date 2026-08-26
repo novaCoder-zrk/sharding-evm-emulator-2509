@@ -8,6 +8,54 @@ import torch
 from torch_geometric.data import Data
 from torch_geometric.utils import to_undirected
 
+# Raw BlockTransaction exports (e.g. datasets/transactions_first10000.csv) use
+# blockNumber/from/to; map these aliases onto the standard schema when the
+# standard columns are absent.
+COLUMN_ALIASES = {
+    "block_number": ("blockNumber", "block", "block_num"),
+    "from_address": ("from", "sender"),
+    "to_address": ("to", "receiver"),
+    "value": ("amount",),
+}
+
+
+def normalize_transaction_columns(
+    df: pd.DataFrame,
+    from_col: str = "from_address",
+    to_col: str = "to_address",
+    block_col: str = "block_number",
+    value_col: str = "value",
+) -> pd.DataFrame:
+    """
+    Rename known raw column aliases (blockNumber/from/to of a raw
+    BlockTransaction export) to the configured column names, drop rows
+    without a from/to address (contract creations) and coerce the value
+    column to numeric.
+    """
+    targets = {
+        "from_address": from_col,
+        "to_address": to_col,
+        "block_number": block_col,
+        "value": value_col,
+    }
+    rename = {}
+    for std, aliases in COLUMN_ALIASES.items():
+        target = targets[std]
+        if target in df.columns:
+            continue
+        for cand in (std,) + aliases:
+            if cand in df.columns:
+                rename[cand] = target
+                break
+    if rename:
+        df = df.rename(columns=rename)
+    addr_cols = [c for c in (from_col, to_col) if c in df.columns]
+    if addr_cols:
+        df = df.dropna(subset=addr_cols)
+    if value_col in df.columns:
+        df[value_col] = pd.to_numeric(df[value_col], errors="coerce").fillna(0.0)
+    return df
+
 
 def _select_top_addresses(
     df: pd.DataFrame,
@@ -34,10 +82,12 @@ def _build_edge_index_and_weight(
     to_col: str,
     value_col: str,
     directed: bool,
-) -> Tuple[torch.Tensor, torch.Tensor]:
+) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """
     Aggregate multiple transactions between the same pair as a single edge
     with weight equal to the sum of values (or counts if value_col missing).
+    Also returns edge_count = number of transactions per pair, used to
+    compute the cross-shard transaction ratio of an allocation.
     """
     # Filter to nodes we keep
     sub = df[df[from_col].isin(addr_to_idx.keys()) & df[to_col].isin(addr_to_idx.keys())]
@@ -46,8 +96,7 @@ def _build_edge_index_and_weight(
         sub[value_col] = sub[value_col].astype(float)
         agg = (
             sub.groupby([from_col, to_col], as_index=False)[value_col]
-            .sum()
-            .rename(columns={value_col: "weight"})
+            .agg(weight="sum", count="size")
         )
     else:
         agg = (
@@ -55,6 +104,7 @@ def _build_edge_index_and_weight(
             .size()
             .rename(columns={"size": "weight"})
         )
+        agg["count"] = agg["weight"]
 
     # Map to indices
     agg["u"] = agg[from_col].map(addr_to_idx)
@@ -63,14 +113,17 @@ def _build_edge_index_and_weight(
     u = torch.tensor(agg["u"].to_numpy(), dtype=torch.long)
     v = torch.tensor(agg["v"].to_numpy(), dtype=torch.long)
     w = torch.tensor(agg["weight"].to_numpy(), dtype=torch.float)
+    c = torch.tensor(agg["count"].to_numpy(), dtype=torch.float)
 
     edge_index = torch.stack([u, v], dim=0)
     edge_weight = w
 
     if not directed:
-        edge_index, edge_weight = to_undirected(edge_index, edge_attr=edge_weight, reduce="sum")
+        edge_attr = torch.stack([edge_weight, c], dim=1)
+        edge_index, edge_attr = to_undirected(edge_index, edge_attr=edge_attr, reduce="sum")
+        edge_weight, c = edge_attr[:, 0].contiguous(), edge_attr[:, 1].contiguous()
 
-    return edge_index, edge_weight
+    return edge_index, edge_weight, c
 
 
 def _compute_node_features(
@@ -97,6 +150,7 @@ def _compute_node_features(
 
     
     addr_to_idx = {addr: i for i, addr in enumerate(addresses)}
+    num_nodes = len(addresses)
 
     # Build long-form for frequency counts per block per address
     freq_long = pd.concat(
@@ -110,12 +164,16 @@ def _compute_node_features(
 
     blocks = np.sort(freq_long[block_col].unique())
     blocks_index = pd.Index(blocks, name=block_col)
+    num_blocks = float(len(blocks_index)) if len(blocks_index) > 0 else 1.0
 
-    counts = (
-        freq_long.groupby([block_col, "address"]).size().unstack(fill_value=0)
-    )
-    # Align to full blocks and all addresses
-    counts = counts.reindex(index=blocks_index, columns=addresses, fill_value=0)
+    # Sparse per-(block, address) counts; all block-level statistics below are
+    # computed from this long table (a dense blocks x addresses pivot would
+    # need quadratic memory).
+    cb = freq_long.groupby([block_col, "address"]).size().rename("cnt").reset_index()
+    block_pos = pd.Series(np.arange(len(blocks_index)), index=blocks_index)
+    cb["pos"] = cb[block_col].map(block_pos).to_numpy()
+    aidx = cb["address"].map(addr_to_idx).to_numpy()
+    cnt = cb["cnt"].to_numpy(dtype=float)
 
     # Degrees
     out_deg = df.groupby(from_col).size().reindex(addresses).fillna(0.0).to_numpy()
@@ -123,19 +181,26 @@ def _compute_node_features(
     total_deg = out_deg + in_deg
 
     # Frequency features
-    num_blocks = float(len(blocks_index)) if len(blocks_index) > 0 else 1.0
-    active_blocks = (counts > 0).sum(axis=0).to_numpy(dtype=float)
+    active_blocks = np.bincount(aidx, minlength=num_nodes).astype(float)
     freq_per_block = total_deg / max(num_blocks, 1.0)
     mean_counts_active = np.divide(
         total_deg,
         np.maximum(active_blocks, 1.0),
     )
-    std_counts = counts.astype(float).std(axis=0).to_numpy()
-    # EMA of counts per address (final value)
-    ema_counts = counts.astype(float).ewm(alpha=ema_alpha, adjust=False).mean().iloc[-1].to_numpy()
+    # Population std of per-block counts over all blocks (inactive blocks = 0)
+    sum_sq = np.bincount(aidx, weights=cnt * cnt, minlength=num_nodes)
+    mean_all = total_deg / max(num_blocks, 1.0)
+    var_all = np.clip(sum_sq / max(num_blocks, 1.0) - mean_all**2, 0.0, None)
+    std_counts = np.sqrt(var_all)
+    # EMA (adjust=False) of per-block counts, final value. Inactive blocks
+    # contribute nothing, so only active blocks need the decay factor.
+    log_decay = np.log(max(1.0 - ema_alpha, 1e-12))
+    ema_w = ema_alpha * np.exp((len(blocks_index) - 1 - cb["pos"].to_numpy()) * log_decay) * cnt
+    ema_counts = np.bincount(aidx, weights=ema_w, minlength=num_nodes)
 
     # Amount features (if available)
     if value_col in df.columns:
+        df = df.copy()
         df[value_col] = df[value_col].astype(float)
         sent_amount = (
             df.groupby(from_col)[value_col].sum().reindex(addresses).fillna(0.0).to_numpy()
@@ -145,7 +210,7 @@ def _compute_node_features(
         )
         net_amount = sent_amount - recv_amount
 
-        # Per-block amount stats for EMA and moments
+        # Per-block amount stats for EMA and moments (sparse, same as counts)
         amt_long = pd.concat(
             [
                 df[[block_col, from_col, value_col]].rename(columns={from_col: "address"}),
@@ -154,29 +219,29 @@ def _compute_node_features(
             ignore_index=True,
         )
         amt_long = amt_long.groupby([block_col, "address"], as_index=False)[value_col].sum()
-        amt_pivot = amt_long.pivot_table(
-            index=block_col, columns="address", values=value_col, fill_value=0.0
-        ).reindex(index=blocks_index, columns=addresses, fill_value=0.0)
-        amt_mean = amt_pivot.mean(axis=0).to_numpy()
-        amt_std = amt_pivot.std(axis=0).to_numpy()
-        amt_ema = amt_pivot.ewm(alpha=ema_alpha, adjust=False).mean().iloc[-1].to_numpy()
+        amt_long = amt_long[amt_long["address"].isin(addr_to_idx.keys())]
+        amt_aidx = amt_long["address"].map(addr_to_idx).to_numpy()
+        amt_val = amt_long[value_col].to_numpy(dtype=float)
+        total_amt = sent_amount + recv_amount
+        amt_mean = total_amt / max(num_blocks, 1.0)
+        amt_sum_sq = np.bincount(amt_aidx, weights=amt_val * amt_val, minlength=num_nodes)
+        amt_var = np.clip(amt_sum_sq / max(num_blocks, 1.0) - amt_mean**2, 0.0, None)
+        amt_std = np.sqrt(amt_var)
+        amt_pos = amt_long[block_col].map(block_pos).to_numpy()
+        amt_ema_w = ema_alpha * np.exp((len(blocks_index) - 1 - amt_pos) * log_decay) * amt_val
+        amt_ema = np.bincount(amt_aidx, weights=amt_ema_w, minlength=num_nodes)
     else:
-        sent_amount = np.zeros(len(addresses), dtype=float)
-        recv_amount = np.zeros(len(addresses), dtype=float)
-        net_amount = np.zeros(len(addresses), dtype=float)
-        amt_mean = np.zeros(len(addresses), dtype=float)
-        amt_std = np.zeros(len(addresses), dtype=float)
-        amt_ema = np.zeros(len(addresses), dtype=float)
+        sent_amount = np.zeros(num_nodes, dtype=float)
+        recv_amount = np.zeros(num_nodes, dtype=float)
+        net_amount = np.zeros(num_nodes, dtype=float)
+        amt_mean = np.zeros(num_nodes, dtype=float)
+        amt_std = np.zeros(num_nodes, dtype=float)
+        amt_ema = np.zeros(num_nodes, dtype=float)
 
-    # Recency: last active block normalized
-    def last_active_norm(series: pd.Series) -> float:
-        nz = series.to_numpy().nonzero()[0]
-        if nz.size == 0:
-            return 0.0
-        last_idx = nz[-1]
-        return float(last_idx) / max(len(series) - 1, 1)
-
-    recency = counts.apply(last_active_norm, axis=0).to_numpy()
+    # Recency: position of last active block, normalized in [0,1]
+    last_pos = np.full(num_nodes, -1.0)
+    np.maximum.at(last_pos, aidx, cb["pos"].to_numpy())
+    recency = np.clip(last_pos, 0.0, None) / max(len(blocks_index) - 1, 1)
 
     # Stack features
     feats = np.stack(
@@ -210,9 +275,8 @@ def _compute_node_features(
     return x, addr_to_idx, blocks_index
 
 
-def build_address_graph(
-    input_csv: str,
-    out_pt: str,
+def build_address_graph_data(
+    df: pd.DataFrame,
     top_k_addresses: int = 0,
     directed: bool = False,
     ema_alpha: float = 0.3,
@@ -220,16 +284,19 @@ def build_address_graph(
     to_col: str = "to_address",
     block_col: str = "block_number",
     value_col: str = "value",
-) -> str:
+) -> Data:
     """
-    Build a PyG Data graph where nodes are addresses and edges aggregate
-    transactions between addresses. Node features capture frequency and
-    amount statistics. If the input CSV lacks a value column, amount
-    features default to zero.
+    Build a PyG Data graph from a transactions dataframe. Nodes are
+    addresses and edges aggregate transactions between addresses. Node
+    features capture frequency and amount statistics. If the input lacks
+    a value column, amount features default to zero.
 
-    Returns the output .pt path.
+    Extra attributes used by the sharding allocation pipeline:
+      - workload:  per-node transaction count b_i (as sender or receiver),
+                   the workload weights of the paper's balance loss.
+      - edge_count: transactions aggregated into each edge, used for the
+                   cross-shard transaction ratio.
     """
-    df = pd.read_csv(input_csv)
     if not {block_col, from_col, to_col}.issubset(df.columns):
         raise ValueError(
             f"Input CSV must contain columns: {block_col}, {from_col}, {to_col}"
@@ -246,16 +313,52 @@ def build_address_graph(
     )
 
     # Edges
-    edge_index, edge_weight = _build_edge_index_and_weight(
+    edge_index, edge_weight, edge_count = _build_edge_index_and_weight(
         df, addr_to_idx, from_col, to_col, value_col, directed
     )
 
+    # Workload b_i: total number of transactions the account participates in
+    out_deg = df.groupby(from_col).size().reindex(addresses).fillna(0.0)
+    in_deg = df.groupby(to_col).size().reindex(addresses).fillna(0.0)
+    workload = torch.tensor((out_deg + in_deg).to_numpy(), dtype=torch.float)
+
     data = Data(x=x, edge_index=edge_index, edge_weight=edge_weight)
+    data.edge_count = edge_count  # type: ignore[attr-defined]
+    data.workload = workload  # type: ignore[attr-defined]
     # Keep useful metadata
     data.addresses = addresses  # type: ignore[attr-defined]
     data.block_index = blocks_index.to_list()  # type: ignore[attr-defined]
     data.directed = directed  # type: ignore[attr-defined]
+    return data
 
+
+def build_address_graph(
+    input_csv: str,
+    out_pt: str,
+    top_k_addresses: int = 0,
+    directed: bool = False,
+    ema_alpha: float = 0.3,
+    from_col: str = "from_address",
+    to_col: str = "to_address",
+    block_col: str = "block_number",
+    value_col: str = "value",
+) -> str:
+    """
+    Build the address graph from a CSV file and save it as a .pt file.
+    Returns the output .pt path.
+    """
+    df = pd.read_csv(input_csv)
+    df = normalize_transaction_columns(df, from_col, to_col, block_col, value_col)
+    data = build_address_graph_data(
+        df,
+        top_k_addresses=top_k_addresses,
+        directed=directed,
+        ema_alpha=ema_alpha,
+        from_col=from_col,
+        to_col=to_col,
+        block_col=block_col,
+        value_col=value_col,
+    )
     os.makedirs(os.path.dirname(out_pt), exist_ok=True)
     torch.save(data, out_pt)
     return out_pt

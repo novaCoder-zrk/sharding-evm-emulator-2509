@@ -1,12 +1,31 @@
+"""
+Evaluate account-to-shard allocations.
+
+Strategies:
+  - kmeans:     KMeans over per-address activity features
+  - random:     uniform random assignment
+  - metis:      METIS graph partitioning (pymetis), the paper's baseline
+  - scheduler:  Shard Scheduler — new accounts go to the least-loaded shard
+  - labels_csv: load an allocation produced elsewhere (e.g. the GNN)
+
+Metrics: cross-shard transaction ratio and shard workload variance
+(paper Fig. 6). Addresses without a label (new accounts) fall back to the
+currently least-loaded shard instead of being dropped.
+"""
+
 import argparse
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Dict, Tuple
 
 import numpy as np
 import pandas as pd
 from sklearn.cluster import KMeans
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from datasets.build_address_graph import normalize_transaction_columns  # noqa: E402
 
 
 def build_address_features(
@@ -88,57 +107,133 @@ def assign_shards_random(num_nodes: int, k: int, seed: int) -> np.ndarray:
     return rng.integers(low=0, high=k, size=num_nodes)
 
 
-def compute_cross_shard_counts(
+def assign_shards_metis(
+    df: pd.DataFrame,
+    addr_to_idx: Dict[str, int],
+    k: int,
+    from_col: str = "from_address",
+    to_col: str = "to_address",
+) -> np.ndarray:
+    """METIS graph partitioning over the account interaction graph
+    (the paper's Sym-metis baseline). Requires pymetis."""
+    try:
+        import pymetis
+    except ImportError as e:
+        raise ImportError("metis strategy requires pymetis (pip install pymetis)") from e
+
+    num_nodes = len(addr_to_idx)
+    sub = df[df[from_col].isin(addr_to_idx) & df[to_col].isin(addr_to_idx)]
+    u = sub[from_col].map(addr_to_idx).to_numpy()
+    v = sub[to_col].map(addr_to_idx).to_numpy()
+    adjacency = [set() for _ in range(num_nodes)]
+    for a, b in zip(u, v):
+        if a != b:
+            adjacency[a].add(int(b))
+            adjacency[b].add(int(a))
+    _, labels = pymetis.part_graph(k, adjacency=[sorted(s) for s in adjacency])
+    return np.asarray(labels, dtype=int)
+
+
+def assign_shards_scheduler(
+    df: pd.DataFrame,
+    addr_to_idx: Dict[str, int],
+    k: int,
+    from_col: str = "from_address",
+    to_col: str = "to_address",
+) -> np.ndarray:
+    """Shard Scheduler baseline: replay transactions in order; every newly
+    seen account is placed on the currently least-loaded shard."""
+    num_nodes = len(addr_to_idx)
+    labels = np.full(num_nodes, -1, dtype=int)
+    loads = np.zeros(k, dtype=float)
+    u = df[from_col].map(addr_to_idx).to_numpy()
+    v = df[to_col].map(addr_to_idx).to_numpy()
+    for a, b in zip(u, v):
+        for node in (a, b):
+            if not np.isnan(node) and labels[int(node)] < 0:
+                labels[int(node)] = int(np.argmin(loads))
+        la = labels[int(a)] if not np.isnan(a) else -1
+        lb = labels[int(b)] if not np.isnan(b) else -1
+        if la >= 0:
+            loads[la] += 1
+        if lb >= 0 and lb != la:
+            loads[lb] += 1
+    return labels
+
+
+def least_loaded_fallback(labels: np.ndarray, sent: np.ndarray, k: int) -> Tuple[np.ndarray, int]:
+    """Assign nodes with unknown label (-1) to the currently least-loaded
+    shard. `sent` holds per-node transaction counts (workload)."""
+    labels = labels.copy()
+    unknown = labels < 0
+    if not unknown.any():
+        return labels, 0
+    loads = np.zeros(k, dtype=float)
+    np.add.at(loads, labels[~unknown], sent[~unknown])
+    labels[unknown] = int(np.argmin(loads))
+    return labels, int(unknown.sum())
+
+
+def evaluate_allocation(
     df: pd.DataFrame,
     addr_to_idx: Dict[str, int],
     labels: np.ndarray,
+    k: int,
     from_col: str = "from_address",
     to_col: str = "to_address",
     block_col: str = "block_number",
-) -> Tuple[int, int, float, pd.Series]:
-    """
-    Returns: (num_tx, num_cross, ratio, per_block_cross_counts)
-    """
-    sub = df[[block_col, from_col, to_col]].dropna().copy()
-    sub[block_col] = sub[block_col].astype(int)
-    sub[from_col] = sub[from_col].astype(str)
-    sub[to_col] = sub[to_col].astype(str)
+) -> Tuple[Dict, pd.Series]:
+    """Cross-shard ratio, shard workload variance (workload of a shard =
+    transactions sent from its accounts) and per-block cross counts."""
+    num_nodes = len(addr_to_idx)
+    # Workload per node: number of transactions it sent
+    sent = df.groupby(from_col).size().reindex(addr_to_idx.keys()).fillna(0.0).to_numpy()
+    if (labels < 0).any():
+        labels, num_fallback = least_loaded_fallback(labels, sent, k)
+    else:
+        num_fallback = 0
 
-    # Map to indices; drop tx with unseen addresses
-    sub = sub[sub[from_col].isin(addr_to_idx) & sub[to_col].isin(addr_to_idx)]
-    if sub.empty:
-        return 0, 0, 0.0, pd.Series(dtype=int)
-
+    sub = df[df[from_col].isin(addr_to_idx) & df[to_col].isin(addr_to_idx)].copy()
     u = sub[from_col].map(addr_to_idx).to_numpy()
     v = sub[to_col].map(addr_to_idx).to_numpy()
     shard_u = labels[u]
     shard_v = labels[v]
-    # Drop transactions where either endpoint has unknown label (<0)
-    known_mask = (shard_u >= 0) & (shard_v >= 0)
-    if not known_mask.all():
-        sub = sub[known_mask]
-        shard_u = shard_u[known_mask]
-        shard_v = shard_v[known_mask]
     cross = (shard_u != shard_v).astype(np.int32)
     num_tx = int(cross.shape[0])
     num_cross = int(cross.sum())
     ratio = float(num_cross) / float(max(num_tx, 1))
-    per_block = pd.Series(cross, index=sub[block_col]).groupby(level=0).sum().astype(int)
-    return num_tx, num_cross, ratio, per_block
+    per_block = pd.Series(cross, index=sub[block_col].astype(int)).groupby(level=0).sum().astype(int)
+
+    # Workload per shard: number of transactions sent by its accounts
+    shard_loads = np.zeros(k, dtype=float)
+    np.add.at(shard_loads, labels, sent)
+
+    summary = {
+        "num_addresses": int(num_nodes),
+        "num_transactions": num_tx,
+        "num_cross_shard": num_cross,
+        "cross_shard_ratio": ratio,
+        "num_fallback_assigned": int(num_fallback),
+        "shard_workloads": [float(x) for x in shard_loads],
+        "workload_variance": float(shard_loads.var()),
+        "workload_max_min_ratio": float(shard_loads.max() / shard_loads.min()) if shard_loads.min() > 0 else float("inf"),
+    }
+    return summary, per_block
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Evaluate cross-shard counts with KMeans and random baselines")
+    parser = argparse.ArgumentParser(description="Evaluate cross-shard ratio and workload balance of account allocations")
     parser.add_argument("--input_csv", required=True)
     parser.add_argument("--k", type=int, default=20)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--strategy", choices=["kmeans", "random", "labels_csv"], required=True)
+    parser.add_argument("--strategy", choices=["kmeans", "random", "metis", "scheduler", "labels_csv"], required=True)
     parser.add_argument("--labels_csv", type=str, default=None, help="Path to CSV with columns address,label for labels_csv strategy")
     parser.add_argument("--out_dir", type=str, default=str(Path(__file__).resolve().parent / "outputs"))
     parser.add_argument("--save_per_block", action="store_true")
     args = parser.parse_args()
 
     df = pd.read_csv(args.input_csv)
+    df = normalize_transaction_columns(df)
     features, addr_to_idx = build_address_features(df)
     num_nodes = len(features)
 
@@ -146,6 +241,10 @@ def main():
         labels = assign_shards_kmeans(features, k=args.k, seed=args.seed)
     elif args.strategy == "random":
         labels = assign_shards_random(num_nodes, k=args.k, seed=args.seed)
+    elif args.strategy == "metis":
+        labels = assign_shards_metis(df, addr_to_idx, k=args.k)
+    elif args.strategy == "scheduler":
+        labels = assign_shards_scheduler(df, addr_to_idx, k=args.k)
     else:
         if not args.labels_csv or not os.path.exists(args.labels_csv):
             raise FileNotFoundError("labels_csv strategy requires --labels_csv path to exist")
@@ -162,28 +261,18 @@ def main():
             if addr in addr_to_label:
                 labels[idx] = int(addr_to_label[addr])
 
-    num_tx, num_cross, ratio, per_block = compute_cross_shard_counts(df, addr_to_idx, labels)
+    summary, per_block = evaluate_allocation(df, addr_to_idx, labels, k=args.k)
+    summary.update({"strategy": args.strategy, "k": int(args.k), "seed": int(args.seed)})
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    summary = {
-        "strategy": args.strategy,
-        "k": int(args.k),
-        "seed": int(args.seed),
-        "num_addresses": int(num_nodes),
-        "num_transactions": int(num_tx),
-        "num_cross_shard": int(num_cross),
-        "cross_shard_ratio": float(ratio),
-    }
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     with open(out_dir / f"partition_{args.strategy}_k{args.k}_summary.json", "w") as f:
         json.dump(summary, f, ensure_ascii=False, indent=2)
 
     if args.save_per_block and not per_block.empty:
-        per_block.sort_index().to_csv(out_dir / f"partition_{args.strategy}_k{args.k}_per_block.csv", header=["cross_shard_count"]) 
+        per_block.sort_index().to_csv(out_dir / f"partition_{args.strategy}_k{args.k}_per_block.csv", header=["cross_shard_count"])
 
 
 if __name__ == "__main__":
     main()
-
-

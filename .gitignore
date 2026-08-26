@@ -1,1 +1,7 @@
 Symphony_IEEE (2).pdf
+GNN/.venv/
+GNN/datasets
+GNN/outputs*
+GNN/*.zip
+GNN/baselines/__pycache__/
+GNN/__pycache__

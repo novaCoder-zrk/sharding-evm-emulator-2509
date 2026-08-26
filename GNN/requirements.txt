@@ -1,8 +1,12 @@
-matplotlib==3.4.2
-numpy==1.20.3
-pandas==1.2.4
-PyYAML==5.4.1
-scikit_learn==0.24.2
-torch==1.12.1
-torch_geometric==2.1.0
-torch_geometric_temporal==0.54.0
+# Sharding allocation pipeline (tested with torch 2.x, torch_geometric 2.8)
+numpy
+pandas
+scikit-learn
+torch
+torch_geometric
+pymetis
+
+# Only needed for the legacy TimeGNN time-series experiment (utils/)
+# matplotlib
+# PyYAML
+# torch_geometric_temporal

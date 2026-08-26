@@ -1,0 +1,11 @@
+# Minimal dependencies for the 100k-block drift experiment.
+# Install torch with the CUDA wheel first, e.g.:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+# then:
+#   pip install -r requirements.txt
+torch
+torch_geometric
+numpy
+pandas
+scikit-learn
+matplotlib
