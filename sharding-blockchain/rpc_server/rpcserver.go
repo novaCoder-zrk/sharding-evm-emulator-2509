@@ -21,6 +21,12 @@ import (
 
 	"blockEmulator/rpc_handler"
 	apiPb "tee-host/module/pb-to-chain-go/api"
+
+	// 扩展服务：跨分片读取的 Merkle proof 认证 + enclave 注册/质押/Challenge。
+	// 两者均按需启用：proof 走 tee-host/enclave 配置开关；Challenge 受
+	// params.EnableChallenge 约束。注册本身始终可用（Commit-Reveal 演示用）。
+	pbproof "tee-host/module/pb-proof-go"
+	pbchallenge "tee-host/module/pb-challenge-go"
 )
 
 // RPCServer struct define
@@ -114,6 +120,8 @@ func (s *RPCServer) Start() error {
 func (s *RPCServer) RegisterHandler() error {
 	apiHandler := rpc_handler.NewHandler()
 	apiPb.RegisterRpcServer(s.grpcServer, apiHandler)
+	pbproof.RegisterChainProofRpcServer(s.grpcServer, rpc_handler.NewProofHandler())
+	pbchallenge.RegisterChallengeApiServer(s.grpcServer, rpc_handler.NewChallengeHandler())
 	return nil
 }
 

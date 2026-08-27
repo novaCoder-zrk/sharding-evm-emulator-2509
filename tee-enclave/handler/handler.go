@@ -12,6 +12,7 @@ import (
 
 	"chainmaker.org/chainmaker/logger/v2"
 	"github.com/ethereum/go-ethereum/core"
+	"github.com/ethereum/go-ethereum/core/request"
 	"github.com/ethereum/go-ethereum/core/rwset"
 	"github.com/ethereum/go-ethereum/core/types"
 	"google.golang.org/grpc/peer"
@@ -220,6 +221,11 @@ func (h *Handler) ExecBlock(ctx context.Context, req *common.ExecBlockRequest) (
 	}
 	fmt.Printf("[Demo] TEE execution completed: ExecBlock txCount=%d rwsetCount=%d blockID=%s\n",
 		len(req.GetTxsRlp()), okCnt, blockID[:16])
+	// Merkle 验证汇总（verify_merkle=false 时计数恒为 0）：本块经 proof 认证的读取数。
+	if vStates, vAccounts, vCodes := request.TakeVerifiedCounts(); vStates+vAccounts+vCodes > 0 {
+		fmt.Printf("[Demo] Merkle proofs verified during execution: states=%d accounts=%d codes=%d\n",
+			vStates, vAccounts, vCodes)
+	}
 	return &common.ExecBlockResponse{RwTxBytes: out}, nil
 }
 

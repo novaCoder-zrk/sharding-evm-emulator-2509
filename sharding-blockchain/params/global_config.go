@@ -55,6 +55,10 @@ var (
 	// 论文设计：每个 shard 对应一个 enclave pool，本分片的 CSCTx 发往本分片 pool 的 major。
 	// 为空时回退到单一 RpcEndPoint（兼容单 pool 部署）。
 	TeeRpcEndPoints []string
+
+	// EnableChallenge 四种 Challenge 的受理开关（论文 §IV-C2）：1 = 链侧接受并裁决
+	// challenge 提交；0 = 受理即拒（注册/质押不受此开关影响）。默认 0。
+	EnableChallenge = 0
 )
 
 // network layer
@@ -97,6 +101,8 @@ type globalConfig struct {
 	RpcEndPoint string `json:"RpcEndPoint"` // the rpc endpoint of geth
 
 	TeeRpcEndPoints []string `json:"TeeRpcEndPoints"` // 每分片 tee-host 入口（enclave pool major），下标=shardID；可空
+
+	EnableChallenge int `json:"EnableChallenge"` // 1 = 启用四种 Challenge 受理/裁决；0 = 关闭
 }
 
 func ReadConfigFile() {
@@ -152,6 +158,12 @@ func ReadConfigFile() {
 	AllocFilePath = config.AllocFilePath
 	RpcEndPoint = config.RpcEndPoint
 	TeeRpcEndPoints = config.TeeRpcEndPoints
+
+	if config.EnableChallenge != 0 {
+		EnableChallenge = 1
+	} else {
+		EnableChallenge = 0
+	}
 }
 
 // TeeEndPointForShard 返回指定分片应拨的 tee-host 入口：

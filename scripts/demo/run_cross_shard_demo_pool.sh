@@ -14,9 +14,20 @@
 #
 # 验证：原 8 步闭环标记 + pool 三标记（major 执行广播 / guardian 复执投票 / quorum 达成回推）
 #
+# 可选环境变量（默认全部关闭，行为与此前一致）：
+#   VERIFY_MERKLE=1  开启跨分片读取的 Merkle proof 认证（论文 §IV-B2）：
+#                    分片生成证明、tee-host 透传、enclave/guardian 逐项验证；
+#                    追加校验标记 “Merkle proofs verified during execution”。
+#   REGISTRY=1       流程结束后运行 enclave 注册/质押/Commit-Reveal 演示（论文 §IV-C1）。
+#   CHALLENGE=1      将链侧 paramsConfig.json 的 EnableChallenge 置 1（challenge 受理开关）。
+#
 # 用法：bash scripts/demo/run_cross_shard_demo_pool.sh
+#       VERIFY_MERKLE=1 REGISTRY=1 bash scripts/demo/run_cross_shard_demo_pool.sh
 # =============================================================================
 set -u
+VERIFY_MERKLE="${VERIFY_MERKLE:-0}"
+REGISTRY="${REGISTRY:-0}"
+CHALLENGE="${CHALLENGE:-0}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DEMO="$ROOT/scripts/demo"
 LOGDIR="$DEMO/logs-pool"
@@ -38,9 +49,34 @@ import json, sys
 p = sys.argv[1]
 cfg = json.load(open(p))
 cfg["TeeRpcEndPoints"] = ["127.0.0.1:17178", "127.0.0.1:17188"]  # shard0/shard1 的 pool major
+import os as _os
+cfg["EnableChallenge"] = 1 if _os.environ.get("CHALLENGE") == "1" else 0
 json.dump(cfg, open(p, "w"), indent=2)
-print("  TeeRpcEndPoints =", cfg["TeeRpcEndPoints"])
+print("  TeeRpcEndPoints =", cfg["TeeRpcEndPoints"], "EnableChallenge =", cfg["EnableChallenge"])
 PYEOF
+
+HOST_CFG_DIR="$LOGDIR/cfg"
+ENCLAVE_CFG_MV="$LOGDIR/cfg/config_enclave_mv.yml"
+if [ "$VERIFY_MERKLE" = "1" ]; then
+  echo "==> [1.5/7] 生成 Merkle 验证配置（sharding.verify_merkle=true / verify_merkle=true）"
+  mkdir -p "$HOST_CFG_DIR"
+  python3 - "$ROOT/tee-host/config" "$HOST_CFG_DIR" "$ROOT/tee-enclave/config/config.yml" "$ENCLAVE_CFG_MV" <<'PYCFG'
+import sys, glob, os
+host_dir, out_dir, enc_src, enc_out = sys.argv[1:5]
+os.makedirs(out_dir, exist_ok=True)
+for f in glob.glob(os.path.join(host_dir, "config_demo_pool_*.yml")):
+    src = open(f).read()
+    assert "\nsharding:\n" in src, f
+    src = src.replace("\nsharding:\n", "\nsharding:\n  verify_merkle: true   # Merkle proof 认证（VERIFY_MERKLE=1 注入）\n", 1)
+    open(os.path.join(out_dir, os.path.basename(f)), "w").write(src)
+    print("  wrote", os.path.basename(f))
+enc = open(enc_src).read()
+assert "\nmode:" in enc
+enc = enc.replace("\nmode:", "\nverify_merkle: true            # Merkle proof 认证（VERIFY_MERKLE=1 注入）\nmode:", 1)
+open(enc_out, "w").write(enc)
+print("  wrote", os.path.basename(enc_out))
+PYCFG
+fi
 
 echo "==> [2/7] 清理端口与旧状态"
 for port in 50051 50052 50061 50062 17178 17179 17188 17189 17100 17101 17110 17111 \
@@ -74,6 +110,9 @@ wait_port() {
 }
 
 ENCLAVE_CFG="$ROOT/tee-enclave/config/config.yml"
+if [ "$VERIFY_MERKLE" = "1" ]; then
+  ENCLAVE_CFG="$ENCLAVE_CFG_MV"
+fi
 
 start_enclave() { # start_enclave <listen> <host_srv> <logfile>
   (cd "$ROOT/tee-enclave" && exec "$ENCLAVE" -c "$ENCLAVE_CFG" -listen "0.0.0.0:$1" -host "127.0.0.1:$2") \
@@ -81,7 +120,11 @@ start_enclave() { # start_enclave <listen> <host_srv> <logfile>
   PIDS+=($!)
 }
 start_host() { # start_host <cfg> <logfile>
-  (cd "$ROOT/tee-host" && exec "$HOST" start -c "$1") >"$LOGDIR/$2" 2>&1 &
+  local cfg="$1"
+  if [ "$VERIFY_MERKLE" = "1" ]; then
+    cfg="$HOST_CFG_DIR/$(basename "$1")"
+  fi
+  (cd "$ROOT/tee-host" && exec "$HOST" start -c "$cfg") >"$LOGDIR/$2" 2>&1 &
   PIDS+=($!)
 }
 
@@ -129,6 +172,10 @@ declare -A MARKERS=(
   ["Enclave pool: block"]="host-s0-major.log|host-s1-major.log"
   ["Cross shard transaction finalized"]="shard*.log"
 )
+if [ "$VERIFY_MERKLE" = "1" ]; then
+  MARKERS["Merkle proof verified"]="enclave-s0-major.log|enclave-s1-major.log"
+  MARKERS["Merkle proofs verified during execution"]="enclave-s0-major.log|enclave-s1-major.log|enclave-s0-guard.log|enclave-s1-guard.log"
+fi
 elapsed=0
 while :; do
   all=1
@@ -194,10 +241,25 @@ query_retry "127.0.0.1:12886" "$CC" "206" || PASS=0
 echo "  Counter_A（shard0 真实部署 → 期望 0）:"
 query_retry "127.0.0.1:12886" "$CA" "0" || PASS=0
 
+if [ "$REGISTRY" = "1" ]; then
+  echo "--- enclave 注册 / 质押 / Commit-Reveal 演示（configuration shard = 127.0.0.1:12886）---"
+  (cd "$ROOT/sharding-blockchain" && go run ./demotools/tee_registry \
+      -endpoint 127.0.0.1:12886 -operators ../scripts/demo/registry_operators.json -shards 2) \
+      >"$LOGDIR/registry.log" 2>&1
+  if grep -q "注册/质押/Commit-Reveal 演示完成" "$LOGDIR/registry.log" &&
+     grep -q "Epoch finalize" "$LOGDIR/supervisor.log" "$LOGDIR/shard0_node0.log" 2>/dev/null; then
+    sed 's/^/  /' "$LOGDIR/registry.log" | grep -v "^  $"
+    echo "  PASS  [enclave registry commit-reveal]"
+  else
+    sed 's/^/  /' "$LOGDIR/registry.log" | tail -10
+    echo "  FAIL  [enclave registry commit-reveal]"; PASS=0
+  fi
+fi
+
 echo
 if [ "$PASS" = 1 ]; then
   echo "====================== ENCLAVE POOL DEMO 全部验证通过 ======================"
 else
   echo "!!!!!!!!!!!!!!!!!!!!!! ENCLAVE POOL DEMO 存在失败项，见上方 !!!!!!!!!!!!!!!!!!!!!!"
 fi
-exit $PASS
+exit $((1 - PASS))  # PASS=1 -> exit 0（成功）

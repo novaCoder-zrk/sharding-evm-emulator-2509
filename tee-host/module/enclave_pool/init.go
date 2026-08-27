@@ -7,6 +7,7 @@ import (
 
 	"chainmaker.org/chainmaker/logger/v2"
 
+	"tee-host/module/challenge"
 	"tee-host/module/conf"
 )
 
@@ -80,6 +81,23 @@ func InitFromConfig() (*Runtime, error) {
 		}
 	}
 
+	// Challenge 检测提交配置（论文 §IV-C2；enable=false 时全部检测点空转）
+	cc := cfg.Challenge
+	if cc == nil {
+		cc = &conf.ChallengeConfig{}
+	}
+	challenge.InitFromConf(challenge.Config{
+		Enable:           cc.Enable,
+		VoteTimeoutSec:   cc.VoteTimeoutSec,
+		LivenessTauSec:   cc.LivenessTauSec,
+		StaleSlackBlocks: cc.StaleSlackBlocks,
+	}, selfNode.PoolRpc, masterAddr)
+	roster := make([]string, 0, len(pool))
+	for _, n := range pool {
+		roster = append(roster, n.PoolRpc)
+	}
+	challenge.SetPoolRoster(roster)
+
 	rt := &Runtime{}
 	switch selfNode.Role {
 	case RoleMaster:
@@ -97,7 +115,7 @@ func InitFromConfig() (*Runtime, error) {
 			return nil, fmt.Errorf("slave node %d: no master found in pool %d", nodeID, shardID)
 		}
 		rt.Role = RoleSlave
-		rt.Replica = NewReplicaServer(cfg, selfNode, masterAddr)
+		rt.Replica = NewReplicaServer(cfg, selfNode, masterAddr, shardID)
 		initLog.Infof("this node = SLAVE (shard=%d, node=%d, pool_rpc=%s, master=%s)",
 			shardID, nodeID, selfNode.PoolRpc, masterAddr)
 	default:

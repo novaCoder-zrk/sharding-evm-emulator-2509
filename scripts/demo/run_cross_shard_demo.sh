@@ -172,4 +172,4 @@ if [ "$PASS" = 1 ]; then
 else
   echo "!!!!!!!!!!!!!!!!!!!!!!!!!! DEMO 存在失败项，见上方 !!!!!!!!!!!!!!!!!!!!!!!!!!"
 fi
-exit $PASS
+exit $((1 - PASS))  # PASS=1 -> exit 0（成功）

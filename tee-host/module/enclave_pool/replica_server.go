@@ -9,6 +9,7 @@ import (
 	"chainmaker.org/chainmaker/logger/v2"
 	"google.golang.org/grpc"
 
+	"tee-host/module/challenge"
 	"tee-host/module/conf"
 	"tee-host/module/handler/enclave_handler"
 	pbpool "tee-host/module/pb-pool-go"
@@ -16,20 +17,30 @@ import (
 	requst_enclave "tee-host/module/request/request_enclave"
 )
 
+// claimedBlockHeight ReadContext 中声称的最大读取高度（无凭据时为 0）。
+func claimedBlockHeight(rc *readctx.ReadContext) uint64 {
+	return rc.MaxClaimedHeight()
+}
+
 // ReplicaServer slave 侧服务：收 master 的 ReplicateExec，从 ReadContext 复执，Vote 回 master。
 type ReplicaServer struct {
 	pbpool.UnimplementedPoolRpcServer
 	log        *logger.CMLogger
 	mode       string
 	self       conf.PoolNode // 本节点（slave）
+	shardID    int           // 本节点所属分片（Liveness 挑战提交目标）
 	masterAddr string        // master 的 pool_rpc（投票目标）
 	timeout    time.Duration
+
+	lastActivity challenge.AtomicHeight // master 最近活动（Liveness 看门狗输入）
+	stopWatch    func()
 
 	grpcServer *grpc.Server
 }
 
-// NewReplicaServer 创建 slave 服务。masterAddr 为本 pool master 的 pool_rpc 地址。
-func NewReplicaServer(cfg *conf.EnclavePoolsConfig, self conf.PoolNode, masterAddr string) *ReplicaServer {
+// NewReplicaServer 创建 slave 服务。masterAddr 为本 pool master 的 pool_rpc 地址，
+// shardID 为本节点所属分片（Liveness 看门狗的挑战提交目标）。
+func NewReplicaServer(cfg *conf.EnclavePoolsConfig, self conf.PoolNode, masterAddr string, shardID int) *ReplicaServer {
 	timeout := time.Duration(cfg.TimeoutSec) * time.Second
 	if timeout <= 0 {
 		timeout = 5 * time.Second
@@ -38,6 +49,7 @@ func NewReplicaServer(cfg *conf.EnclavePoolsConfig, self conf.PoolNode, masterAd
 		log:        logger.GetLogger("ReplicaServer"),
 		mode:       cfg.Mode,
 		self:       self,
+		shardID:    shardID,
 		masterAddr: masterAddr,
 		timeout:    timeout,
 	}
@@ -66,11 +78,17 @@ func (s *ReplicaServer) Start() error {
 	}()
 	s.log.Infof("slave pool_rpc listening on %s, master=%s, enclave=%s:%s",
 		addr, s.masterAddr, s.self.Enclave.TcpHost, s.self.Enclave.TcpPort)
+
+	// Liveness 看门狗：τ_live 内无 master 活动则提交挑战（challenge.enable=false 时空转）
+	s.stopWatch = challenge.WatchLiveness(s.shardID, &s.lastActivity)
 	return nil
 }
 
 // Stop 停止 pool_rpc。
 func (s *ReplicaServer) Stop() {
+	if s.stopWatch != nil {
+		s.stopWatch()
+	}
 	if s.grpcServer != nil {
 		s.grpcServer.GracefulStop()
 	}
@@ -95,6 +113,18 @@ func (s *ReplicaServer) ReplicateExec(ctx context.Context, req *pbpool.Replicate
 		s.vote(blockID, "", false)
 		return &pbpool.ReplicateExecAck{Accepted: true}, nil
 	}
+
+	// Stale 检测点：读取声称高度落后本分片当前高度超过 τ_slack → 弃票并提交挑战。
+	// 开关关闭 / 高度缺失（verify_merkle 未捕获）时跳过。
+	if claimed := rc.MaxClaimedHeight(); claimed > 0 {
+		if challenge.CheckStale(int(req.GetSourceShardId()), claimed) {
+			s.log.Warnf("[slave] block %s: stale execution detected (claimed_height=%d), abstaining",
+				blockID, claimed)
+			s.vote(blockID, "", false)
+			return &pbpool.ReplicateExecAck{Accepted: true}, nil
+		}
+	}
+	s.lastActivity.Bump(claimedBlockHeight(rc))
 
 	// 挂 ReadContext → 复执（enclave 的状态请求由 host 从 ReadContext 应答，不转发分片）
 	h := enclave_handler.GlobalHandler

@@ -126,6 +126,50 @@ def evaluate_epoch(
     }
 
 
+def load_allocation_config(path=None):
+    """读取 allocation_config.yaml（扁平 key: value；零依赖手写解析）。
+
+    用于把交付用的随机数种子等固定到配置文件：默认不训练，仅保证复现路径完整。
+    """
+    cfg_path = Path(path) if path else Path(__file__).resolve().parent / "allocation_config.yaml"
+    cfg = {}
+    if not cfg_path.exists():
+        return cfg
+    try:
+        for line in cfg_path.read_text(encoding="utf-8").splitlines():
+            line = line.split("#", 1)[0].strip()
+            if not line or ":" not in line:
+                continue
+            key, _, val = line.partition(":")
+            val = val.strip()
+            try:
+                val = int(val)
+            except ValueError:
+                try:
+                    val = float(val)
+                except ValueError:
+                    pass
+            cfg[key.strip()] = val
+    except OSError as exc:  # 文件不可读时忽略，保持 CLI 行为不变
+        print(f"[allocation_config] ignored ({exc})")
+    return cfg
+
+
+def apply_allocation_config(parser, args):
+    """CLI 未显式给出的参数回填 allocation_config.yaml 的值。"""
+    cfg = load_allocation_config()
+    if not cfg:
+        args.seed = int(args.seed)
+        return
+    provided = {a for a in sys.argv[1:] if a.startswith("--")}
+    for key, val in cfg.items():
+        flag = f"--{key}"
+        if hasattr(args, key) and flag not in provided:
+            setattr(args, key, type(getattr(args, key))(val))
+    args.seed = int(args.seed)
+    print(f"[allocation_config] applied: seed={args.seed} (from allocation_config.yaml)")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Epoch-based GNN account allocation (Symphony IV-D)")
     parser.add_argument("--input_csv", required=True, help="Transactions CSV")
@@ -156,6 +200,10 @@ def main() -> None:
     parser.add_argument("--value_col", type=str, default="value")
     parser.add_argument("--out_dir", type=str, default=str(Path(__file__).resolve().parent / "outputs"))
     args = parser.parse_args()
+
+    # 固定配置：allocation_config.yaml（交付随机数/超参基线，保证可复现；种子固定为 42）。
+    # 显式命令行参数优先于配置文件。
+    apply_allocation_config(parser, args)
 
     df = load_transactions(args.input_csv, args.from_col, args.to_col, args.block_col, args.value_col)
     min_block = int(df[args.block_col].min())

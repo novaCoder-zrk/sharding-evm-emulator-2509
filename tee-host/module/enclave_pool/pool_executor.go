@@ -12,12 +12,15 @@ import (
 	"chainmaker.org/chainmaker/logger/v2"
 	"google.golang.org/grpc"
 
+	"tee-host/module/challenge"
 	"tee-host/module/conf"
 	"tee-host/module/handler/enclave_handler"
 	pbpool "tee-host/module/pb-pool-go"
 	"tee-host/module/request/request_chain"
 	requst_enclave "tee-host/module/request/request_enclave"
 	"tee-host/module/types"
+
+	"google.golang.org/grpc/peer"
 )
 
 // GlobalExecutor 本进程的 master 执行器（master 进程启动时设置，slave 进程为 nil）。
@@ -62,11 +65,13 @@ type pendingBlock struct {
 	agreed     int // 一致票数（含 master 自身 =1）
 	disagreed  int // 不一致/abstain 票数
 	voteCh     chan voteResult
+	votes      []challenge.VoteRecord // 已收投票存证（Voting challenge 提交用）
 }
 
 type voteResult struct {
 	slaveHash string
 	ok        bool
+	voter     string // 投票方 pool_rpc 地址（存证；演示级身份标识）
 }
 
 // NewPoolExecutor 创建 master 执行器。
@@ -232,7 +237,7 @@ func (e *PoolExecutor) processBlock(task *BlockTask) {
 	}
 
 	// 等投票 / 超时
-	committed := e.collectVotes(pb, task)
+	committed := e.collectVotes(pb, task, rwList)
 
 	// 等所有广播 goroutine 结束（避免下一块复用连接时仍有在途）
 	bwg.Wait()
@@ -248,7 +253,8 @@ func (e *PoolExecutor) processBlock(task *BlockTask) {
 }
 
 // collectVotes 等待投票直到达法定人数 / 不可能达成 / 超时。返回是否达法定人数。
-func (e *PoolExecutor) collectVotes(pb *pendingBlock, task *BlockTask) bool {
+// rwList 为 master 的 <Te>（Correctness challenge 证据）。
+func (e *PoolExecutor) collectVotes(pb *pendingBlock, task *BlockTask, rwList [][]byte) bool {
 	needDisagree := e.m - e.c + 1 // 分歧达此数即不可能达 c 票
 	timer := time.NewTimer(e.timeout)
 	defer timer.Stop()
@@ -261,6 +267,7 @@ func (e *PoolExecutor) collectVotes(pb *pendingBlock, task *BlockTask) bool {
 		}
 		select {
 		case v := <-pb.voteCh:
+			pb.votes = append(pb.votes, challenge.VoteRecord{Voter: v.voter, OK: v.ok, Hash: shortHash(v.slaveHash)})
 			if v.ok && v.slaveHash == pb.masterHash {
 				pb.agreed++
 				e.log.Infof("[master] block %d: agree vote (agreed=%d/%d)", task.BlockNumber, pb.agreed, e.c)
@@ -268,9 +275,13 @@ func (e *PoolExecutor) collectVotes(pb *pendingBlock, task *BlockTask) bool {
 				pb.disagreed++
 				e.log.Warnf("[master] block %d: disagree/abstain vote (disagreed=%d, hash=%s)",
 					task.BlockNumber, pb.disagreed, shortHash(v.slaveHash))
+				// Correctness challenge 检测点：复执结果与 <Te> 矛盾（开关关闭时空操作）
+				challenge.OnHashMismatch(task.SourceShardID, pb.blockID, rwList)
 			}
 		case <-timer.C:
 			e.log.Warnf("[master] block %d: vote timeout (agreed=%d/%d)", task.BlockNumber, pb.agreed, e.c)
+			// Voting challenge 检测点：δ_off 超时，提交已收集签名（开关关闭时空操作）
+			challenge.OnVoteTimeout(task.SourceShardID, pb.blockID, pb.votes)
 			return false
 		case <-e.stop:
 			return false
@@ -331,7 +342,7 @@ func (e *PoolExecutor) Vote(ctx context.Context, req *pbpool.VoteRequest) (*pbpo
 		return &pbpool.VoteAck{Received: false}, nil
 	}
 	select {
-	case pb.voteCh <- voteResult{slaveHash: req.GetSlaveHash(), ok: req.GetOk()}:
+	case pb.voteCh <- voteResult{slaveHash: req.GetSlaveHash(), ok: req.GetOk(), voter: voterLabel(ctx)}:
 	default:
 		// pending 已 done 或通道满，丢弃迟到投票
 	}
@@ -344,6 +355,14 @@ func (e *PoolExecutor) ReplicateExec(ctx context.Context, req *pbpool.ReplicateE
 }
 
 // ---- 日志辅助（从原 block_pool 迁移） ----
+
+// voterLabel 从 gRPC 上下文取投票方地址（演示级身份存证，不构成认证）。
+func voterLabel(ctx context.Context) string {
+	if pr, ok := peer.FromContext(ctx); ok && pr.Addr != nil {
+		return pr.Addr.String()
+	}
+	return "unknown"
+}
 
 func extractTxHash(rwBytes []byte) string {
 	var rw types.RWSetTx

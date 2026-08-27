@@ -1,0 +1,91 @@
+// proof.proto —— 跨分片状态读取的 Merkle proof 认证（论文 §IV-B2）。
+//
+// 一条 proto 同时定义两段链路的两类服务（消息定义共享）：
+//   - ChainProofRpc：分片 rpc_server 实现，tee-host（master 代理）调用。
+//     分片基于当前 StateDB 的 trie（StateTrie/StorageTrie）生成 account/storage proof。
+//   - EnclaveProofRpc：tee-host 的 enclave_server 实现，tee-enclave/enclave-evm 调用。
+//     master 模式把 ChainProofRpc 返回的值+proof 原样应答（并捕获进 ReadContext）；
+//     guardian（slave 复执）模式从 ReadContext 应答同一份 proof，
+//     使 guardian 能对 read set 中每一项做 Merkle 验证（复执前置检查，论文要求）。
+//
+// 校验本身不做在 tee-host（其不依赖 go-ethereum），而是由 enclave-evm 侧
+// （core/request/verify.go）用 trie.VerifyProof 完成；tee-host 仅透传字节。
+//
+// 学术验证项目：与既有 pb-pool 相同，属标准 protoc-gen-go 生成包；
+// generate.sh 内含 grpc v1.40 兼容补丁。默认不启用（tee-host sharding.verify_merkle=false、
+// tee-enclave verify_merkle=false 时走原 pb-to-chain / pb-enclave-host 无证明路径）。
+syntax = "proto3";
+
+option go_package = "tee-host/module/pb-proof-go";
+
+package pbproof;
+
+// ---- 服务 ----
+
+// ChainProofRpc 分片侧带证明读取服务（挂在分片现有 rpc_server 上）。
+service ChainProofRpc {
+  // 取某合约账户某存储槽的值 + storage-trie proof（锚点为该账户存储根，随响应返回）。
+  rpc GetStateWithProof(GetStateWithProofRequest) returns (GetStateWithProofResponse);
+  // 取账户全量字段 + state-trie proof（锚点为全局 StateRoot）+ 合约代码（hash 与已证账户一致）。
+  rpc GetAccountWithProof(GetAccountWithProofRequest) returns (GetAccountWithProofResponse);
+  // 取合约代码 + 其所属账户的 state-trie proof（验证 keccak(code) == 已证 code_hash）。
+  rpc GetCodeWithProof(GetCodeWithProofRequest) returns (GetCodeWithProofResponse);
+}
+
+// EnclaveProofRpc tee-host(enclave_server) 侧带证明读取服务。
+// master 转发捕获、guardian 从 ReadContext 应答；响应字段与 ChainProofRpc 一致。
+service EnclaveProofRpc {
+  rpc GetStateWithProof(GetStateWithProofRequest) returns (GetStateWithProofResponse);
+  rpc GetAccountWithProof(GetAccountWithProofRequest) returns (GetAccountWithProofResponse);
+  rpc GetCodeWithProof(GetCodeWithProofRequest) returns (GetCodeWithProofResponse);
+}
+
+// ---- 消息 ----
+
+// ProofAccount 与 pb-enclave-host/common.Account 字段一致 + 证明元数据由外层响应承载。
+message ProofAccount {
+  int64 nonce = 1;
+  string balance = 2;   // 十进制字符串
+  string root_hash = 3; // 账户存储根 hex（storage-trie 锚点）
+  bytes code_hash = 4;
+}
+
+message GetStateWithProofRequest {
+  string addr_hex = 1;
+  string key_hex = 2;
+}
+
+message GetStateWithProofResponse {
+  bool success = 1;
+  string value_hex = 2;        // 存储槽当前值（32 字节 hex）
+  repeated bytes proof = 3;    // storage-trie proof 节点（RLP 编码）
+  string storage_root_hex = 4; // 证明锚点：该账户存储根
+  string state_root_hex = 5;   // 全局 state-trie 根（快照一致性参考）
+  uint64 height = 6;           // 生成证明时的区块高度（stale 判断输入）
+}
+
+message GetAccountWithProofRequest {
+  string addr_hex = 1;
+}
+
+message GetAccountWithProofResponse {
+  bool success = 1;
+  ProofAccount account = 2;
+  repeated bytes account_proof = 3; // state-trie proof @ state_root
+  bytes code = 4;                   // 合约代码（可为空）
+  string state_root_hex = 5;
+  uint64 height = 6;
+}
+
+message GetCodeWithProofRequest {
+  string addr_hex = 1;
+}
+
+message GetCodeWithProofResponse {
+  bool success = 1;
+  bytes code = 2;
+  ProofAccount account = 3;         // 代码所属账户（code_hash 经 proof 认证）
+  repeated bytes account_proof = 4;
+  string state_root_hex = 5;
+  uint64 height = 6;
+}

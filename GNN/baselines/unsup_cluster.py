@@ -235,7 +235,7 @@ def run_baseline(data: Data, hidden: int, emb_dim: int, lr: float, epochs: int, 
 @torch.no_grad()
 def cluster_and_report(z: torch.Tensor, k: int) -> Dict[str, float]:
     z_np = z.detach().cpu().numpy()
-    km = KMeans(n_clusters=k, n_init=10, random_state=42)
+    km = KMeans(n_clusters=k, n_init=10, random_state=int(torch.initial_seed()) & 0x7FFFFFFF)
     labels = km.fit_predict(z_np)
     counts = np.bincount(labels, minlength=k)
     probs = counts / counts.sum() if counts.sum() > 0 else np.ones(k) / k

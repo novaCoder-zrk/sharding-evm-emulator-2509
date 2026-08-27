@@ -35,14 +35,17 @@ func main() {
 	fmt.Printf("enclave config loaded: mode=%s tcp_listen=%s vsock_port=%d host_tcp=%s\n",
 		conf.Config.Mode, conf.Config.TcpListen, conf.Config.VsockPort, conf.Config.HostTcp)
 
-	// 按配置注入 enclave→host 取状态的后端（tcp/vsock）
+	// 按配置注入 enclave→host 取状态的后端（tcp/vsock）；
+	// verify_merkle=true 时读取携带 Merkle proof 并在 enclave 内验证（论文 §IV-B2）。
 	switch conf.Config.Mode {
 	case "vsock":
-		request.SetBackend(&request.VsockBackend{CID: conf.Config.HostVsockCID, Port: conf.Config.HostVsockPort})
-		fmt.Printf("request backend: vsock cid=%d port=%d\n", conf.Config.HostVsockCID, conf.Config.HostVsockPort)
+		request.SetBackend(&request.VsockBackend{CID: conf.Config.HostVsockCID, Port: conf.Config.HostVsockPort,
+			VerifyMerkle: conf.Config.VerifyMerkle})
+		fmt.Printf("request backend: vsock cid=%d port=%d verify_merkle=%v\n",
+			conf.Config.HostVsockCID, conf.Config.HostVsockPort, conf.Config.VerifyMerkle)
 	default:
-		request.SetBackend(&request.TcpBackend{Addr: conf.Config.HostTcp})
-		fmt.Printf("request backend: tcp %s\n", conf.Config.HostTcp)
+		request.SetBackend(&request.TcpBackend{Addr: conf.Config.HostTcp, VerifyMerkle: conf.Config.VerifyMerkle})
+		fmt.Printf("request backend: tcp %s verify_merkle=%v\n", conf.Config.HostTcp, conf.Config.VerifyMerkle)
 	}
 
 	priv, pub, err := signer.GenKeyPair()

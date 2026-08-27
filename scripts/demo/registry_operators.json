@@ -1,0 +1,8 @@
+{
+  "operators": [
+    { "id": "enclave-s0-major", "stake": "1000" },
+    { "id": "enclave-s0-guard", "stake": "500" },
+    { "id": "enclave-s1-major", "stake": "1000" },
+    { "id": "enclave-s1-guard", "stake": "500" }
+  ]
+}

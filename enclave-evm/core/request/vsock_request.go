@@ -13,13 +13,24 @@ import (
 
 	"tee-host/module/pb-enclave-host-go/api"
 	rpc_common "tee-host/module/pb-enclave-host-go/common"
+	pbproof "tee-host/module/pb-proof-go"
 )
 
 // VsockBackend 经 vsock 连接 tee-host 的 enclave_server。
 // CID/Port 指向 host 侧 enclave_server（由 tee-enclave 配置注入）。
 type VsockBackend struct {
-	CID  uint32
-	Port uint32
+	CID          uint32
+	Port         uint32
+	VerifyMerkle bool // true = 走 EnclaveProofRpc 并本地验证 Merkle proof（论文 §IV-B2）
+}
+
+// openProofClient 实现 verifiedReads。
+func (b *VsockBackend) openProofClient() (pbproof.EnclaveProofRpcClient, func(), error) {
+	conn, err := b.conn()
+	if err != nil {
+		return nil, nil, err
+	}
+	return pbproof.NewEnclaveProofRpcClient(conn), func() { conn.Close() }, nil
 }
 
 func (b *VsockBackend) conn() (*grpc.ClientConn, error) {
@@ -32,6 +43,9 @@ func (b *VsockBackend) conn() (*grpc.ClientConn, error) {
 }
 
 func (b *VsockBackend) GetStateAccount(addr string) (*types.StateAccount, error) {
+	if b.VerifyMerkle {
+		return proofGetAccount(b, addr)
+	}
 	conn, err := b.conn()
 	if err != nil {
 		return nil, err
@@ -46,6 +60,9 @@ func (b *VsockBackend) GetStateAccount(addr string) (*types.StateAccount, error)
 }
 
 func (b *VsockBackend) GetState(addr, key string) (common.Hash, error) {
+	if b.VerifyMerkle {
+		return proofGetState(b, addr, key)
+	}
 	conn, err := b.conn()
 	if err != nil {
 		return common.Hash{}, err
@@ -60,6 +77,9 @@ func (b *VsockBackend) GetState(addr, key string) (common.Hash, error) {
 }
 
 func (b *VsockBackend) GetCode(addr string) ([]byte, error) {
+	if b.VerifyMerkle {
+		return proofGetCode(b, addr)
+	}
 	conn, err := b.conn()
 	if err != nil {
 		return nil, err

@@ -20,6 +20,7 @@ import (
 	"tee-host/module/conf"
 	"tee-host/module/handler/enclave_handler"
 	apiPb "tee-host/module/pb-enclave-host-go/api"
+	pbproof "tee-host/module/pb-proof-go"
 )
 
 // RPCServer struct define
@@ -125,6 +126,9 @@ func (s *RPCServer) Start() error {
 func (s *RPCServer) RegisterHandler() error {
 	apiHandler := enclave_handler.NewHandler()
 	apiPb.RegisterRpcServer(s.grpcServer, apiHandler)
+	// 带证明读取服务（论文 §IV-B2）：同一 GlobalHandler 双重角色注册。
+	// 仅当 sharding.verify_merkle=true 时 enclave 侧才会拨此服务。
+	pbproof.RegisterEnclaveProofRpcServer(s.grpcServer, apiHandler)
 	return nil
 }
 

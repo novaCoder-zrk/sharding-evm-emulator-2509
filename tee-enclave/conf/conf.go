@@ -18,6 +18,11 @@ type EnclaveServerConfig struct {
 	HostTcp       string `mapstructure:"host_tcp"`        // mode=tcp：host 的 enclave_server 地址，如 "127.0.0.1:5005"
 	HostVsockCID  uint32 `mapstructure:"host_vsock_cid"`  // mode=vsock：host 的 vsock CID
 	HostVsockPort uint32 `mapstructure:"host_vsock_port"` // mode=vsock：host 的 enclave_server vsock 端口
+
+	// VerifyMerkle true = 状态读取走 EnclaveProofRpc 并在 enclave 内逐项验证
+	// Merkle proof（论文 §IV-B2）；失败即中止执行。默认 false = 原无证明路径。
+	// 对端 tee-host 需同步开启 sharding.verify_merkle。
+	VerifyMerkle bool `mapstructure:"verify_merkle"`
 }
 
 // Config 全局配置，由 Load 填充。

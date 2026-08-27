@@ -1,0 +1,123 @@
+// challenge.proto —— enclave 注册 / 质押（Commit-Reveal，论文 §IV-C1）与
+// 四种 Challenge 的提交/裁决（§IV-C2），以及 Liveness/Stale 需要的链高度查询。
+//
+// 分片侧 rpc_handler 实现（configuration shard 语义：谁接收谁记录），tee-host
+// 侧 module/challenge 检测到异常后作为客户端提交；demotools 也用它驱动注册演示。
+//
+// 学术验证简化（均已在代码注释注明）：
+//   - 注册阶段的 TEE 远程证明 ρ 仅做占位校验（真实场景为 Automata DCAP 链上验证）；
+//   - epoch 时序由调用顺序隐式表达（Register → Reveal → FinalizeEpoch），不按块高开窗；
+//   - Stale challenge 用分片自身高度裁决，未实现 guardian 轻客户端 + QC 头部证据。
+syntax = "proto3";
+
+option go_package = "tee-host/module/pb-challenge-go";
+
+package pbchallenge;
+
+service ChallengeApi {
+  // Registration Phase：注册 enclave 并质押（commitment c = Hash(r) 已含）。
+  rpc RegisterEnclave(RegisterEnclaveRequest) returns (RegisterEnclaveResponse);
+  // Reveal Phase：揭示随机数 r，校验 Hash(r)==c；失败没收质押。
+  rpc RevealEnclave(RevealEnclaveRequest) returns (RevealEnclaveResponse);
+  // 聚合 r 得全局种子 Re=Hash(r1⊕…⊕rk)，计算 So=Hash(Re||pk) mod K 分配分片，
+  // 分片内 Hash(Re||pk) 最小者为 major。
+  rpc FinalizeEpoch(FinalizeEpochRequest) returns (FinalizeEpochResponse);
+  // 查询最终分片分配 + major/guardian 角色。
+  rpc GetPoolAssignment(GetPoolAssignmentRequest) returns (GetPoolAssignmentResponse);
+  // 查询质押账本（余额、罚没、奖励记录）。
+  rpc GetStakeLedger(GetStakeLedgerRequest) returns (GetStakeLedgerResponse);
+
+  // 提交四种 challenge 之一（Correctness/Voting/Liveness/Stale）。
+  rpc SubmitChallenge(SubmitChallengeRequest) returns (SubmitChallengeResponse);
+  // 查询本分片当前区块高度（Liveness 的 height_s / Stale 的新鲜度参照）。
+  rpc GetShardHeight(GetShardHeightRequest) returns (GetShardHeightResponse);
+}
+
+// ---- 注册 / 质押 ----
+
+message RegisterEnclaveRequest {
+  string enclave_id = 1;    // e_id：enclave 实例 ID
+  string public_key = 2;    // pk_o：enclave 签名公钥（PEM/hex）
+  string commitment_hex = 3; // c = Hash(r)，hex
+  string attestation = 4;   // ρ：远程证明占位（"sim-attest-" 前缀视为通过）
+  string stake = 5;         // 质押金额（十进制字符串）
+}
+
+message RegisterEnclaveResponse {
+  bool success = 1;
+  string reason = 2;
+}
+
+message RevealEnclaveRequest {
+  string enclave_id = 1;
+  string nonce_hex = 2; // r
+}
+
+message RevealEnclaveResponse {
+  bool success = 1;     // false 时已按规则罚没
+  string reason = 2;
+}
+
+message FinalizeEpochRequest {
+  uint64 shard_num = 1; // K
+}
+
+message PoolMember {
+  string enclave_id = 1;
+  string public_key = 2;
+  uint64 shard_id = 3;  // So = Hash(Re||pk) mod K
+  bool is_major = 4;    // 分片内 Hash(Re||pk) 最小者
+  string score_hex = 5; // Hash(Re||pk)，用于排序展示
+}
+
+message FinalizeEpochResponse {
+  bool success = 1;
+  string seed_hex = 2;          // Re
+  repeated PoolMember members = 3;
+}
+
+message GetPoolAssignmentRequest {}
+
+message GetPoolAssignmentResponse {
+  bool finalized = 1;
+  string seed_hex = 2;
+  repeated PoolMember members = 3;
+}
+
+message StakeEntry {
+  string enclave_id = 1;
+  string staked = 2;      // 当前质押余量
+  string slashed_total = 3; // 累计罚没
+  string rewarded_total = 4; // 累计奖励
+  string status = 5;       // registered | revealed | slashed | forfeited
+}
+
+message GetStakeLedgerRequest {}
+
+message GetStakeLedgerResponse {
+  repeated StakeEntry entries = 1;
+}
+
+// ---- 四种 Challenge ----
+
+message SubmitChallengeRequest {
+  string type = 1;           // "correctness" | "voting" | "liveness" | "stale"
+  string challenger_enclave_id = 2; // ε_h（发起挑战的诚实 enclave）
+  string accused_enclave_id = 3;    // 被指控的 enclave（通常为 major）
+  bytes master_rwset_bytes = 4;     // <Te>：master 结果 RWSetTx 列表（JSON 数组），正确性/投票重放用
+  bytes collected_votes = 5;        // Voting challenge：已收集签名列表 JSON（演示存证）
+  uint64 claimed_height = 6;        // Liveness：height_m / Stale：读取时声称的块高
+  uint64 threshold = 7;             // τ_live（秒或块差）/ τ_slack（块差）；0 取分片默认
+}
+
+message SubmitChallengeResponse {
+  bool received = 1;   // 是否被受理（关闭 challenge 时为 false + reason）
+  bool successful = 2; // 裁决是否成立（成立→罚没等已执行）
+  string reason = 3;
+}
+
+message GetShardHeightRequest {}
+
+message GetShardHeightResponse {
+  uint64 height = 1;
+}

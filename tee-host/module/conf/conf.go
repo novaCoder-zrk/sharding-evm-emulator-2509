@@ -52,11 +52,21 @@ type GlobalConfig struct {
 // 单节点回退：若 enclave_pools 缺失或 pools 为空，退化为 m=1,c=1（仅 master，无 slave、不投票），
 // 等价当前单 enclave 行为，不破坏存量配置。
 type EnclavePoolsConfig struct {
-	Mode       string       `mapstructure:"mode"`        // pool 内 host 间通信：tcp | vsock（默认 tcp）
-	Quorum     int          `mapstructure:"quorum"`      // c：法定人数（含 master）；默认 ⌊m/2⌋+1
-	TimeoutSec int          `mapstructure:"timeout_sec"` // master 等票超时（秒），默认 5
-	Pools      [][]PoolNode `mapstructure:"pools"`       // pools[shardID] = 该分片 pool 的节点列表（m 个）
-	Self       PoolSelf     `mapstructure:"self"`        // 本进程身份
+	Mode       string          `mapstructure:"mode"`        // pool 内 host 间通信：tcp | vsock（默认 tcp）
+	Quorum     int             `mapstructure:"quorum"`      // c：法定人数（含 master）；默认 ⌊m/2⌋+1
+	TimeoutSec int             `mapstructure:"timeout_sec"` // master 等票超时（秒），默认 5
+	Pools      [][]PoolNode    `mapstructure:"pools"`       // pools[shardID] = 该分片 pool 的节点列表（m 个）
+	Self       PoolSelf        `mapstructure:"self"`        // 本进程身份
+	Challenge  *ChallengeConfig `mapstructure:"challenge"`  // 四种 Challenge 检测提交开关（论文 §IV-C2）
+}
+
+// ChallengeConfig challenge 流程开关（检测→向源分片 pb-challenge.SubmitChallenge 提交）。
+// 链侧还有一道 params.EnableChallenge 受理开关，两侧任一关闭即不产生效果。
+type ChallengeConfig struct {
+	Enable           bool   `mapstructure:"enable"`              // 总开关；默认 false
+	VoteTimeoutSec   int    `mapstructure:"vote_timeout_sec"`    // δ_off：签名收集超时 → Voting challenge；默认 = timeout_sec
+	LivenessTauSec   int    `mapstructure:"liveness_timeout_sec"`// τ_live（秒）：guardian 迟迟收不到 ReplicateExec → Liveness challenge；默认 60
+	StaleSlackBlocks uint64 `mapstructure:"stale_slack_blocks"`  // τ_slack：读取高度落后分片当前高度超过该值 → Stale challenge；默认 8
 }
 
 // PoolSelf 标识本 tee-host 进程在 pool 拓扑中的位置。
@@ -114,6 +124,7 @@ type ShardingConfig struct {
 	ShardNum       int      `mapstructure:"shard_num"`        // 分片总数
 	ShardEndpoints []string `mapstructure:"shard_endpoints"`  // shardID -> "ip:port"（分片 rpc_server 地址，如 127.0.0.1:12886）
 	PartitionFile  string   `mapstructure:"partition_file"`   // 可选：addr->shardID 的 JSON 文件路径，覆盖默认划分
+	VerifyMerkle   bool     `mapstructure:"verify_merkle"`    // true = 走 ChainProofRpc 拉取状态并携带 Merkle proof（论文 §IV-B2）；默认 false = 原无证明路径
 }
 
 
@@ -142,6 +153,10 @@ func InitLocalConfig(cmd *cobra.Command) error {
 	configLog.Infof("[INFO] EnclavePools: mode=%s quorum=%d timeout=%ds pools=%d self=(shard=%d,node=%d)\n",
 		Config.EnclavePools.Mode, Config.EnclavePools.Quorum, Config.EnclavePools.TimeoutSec,
 		len(Config.EnclavePools.Pools), Config.EnclavePools.Self.ShardID, Config.EnclavePools.Self.NodeID)
+	configLog.Infof("[INFO] VerifyMerkle: %v (sharding.verify_merkle)\n", Config.ShardingConfig.VerifyMerkle)
+	configLog.Infof("[INFO] Challenge: enable=%v vote_timeout=%ds liveness_tau=%ds stale_slack=%d\n",
+		Config.EnclavePools.Challenge.Enable, Config.EnclavePools.Challenge.VoteTimeoutSec,
+		Config.EnclavePools.Challenge.LivenessTauSec, Config.EnclavePools.Challenge.StaleSlackBlocks)
 	return nil
 }
 
@@ -212,6 +227,7 @@ func applyEnclavePoolsDefaults(config *GlobalConfig) {
 			TimeoutSec: 5,
 			Pools:      [][]PoolNode{{node}},
 			Self:       PoolSelf{ShardID: 0, NodeID: 0},
+			Challenge:  &ChallengeConfig{VoteTimeoutSec: 5, LivenessTauSec: 60, StaleSlackBlocks: 8},
 		}
 		return
 	}
@@ -225,6 +241,20 @@ func applyEnclavePoolsDefaults(config *GlobalConfig) {
 	}
 	if pc.TimeoutSec <= 0 {
 		pc.TimeoutSec = 5
+	}
+
+	// challenge 子配置默认值（总开关默认关，见 ChallengeConfig 注释）
+	if pc.Challenge == nil {
+		pc.Challenge = &ChallengeConfig{}
+	}
+	if pc.Challenge.VoteTimeoutSec <= 0 {
+		pc.Challenge.VoteTimeoutSec = pc.TimeoutSec
+	}
+	if pc.Challenge.LivenessTauSec <= 0 {
+		pc.Challenge.LivenessTauSec = 60
+	}
+	if pc.Challenge.StaleSlackBlocks == 0 {
+		pc.Challenge.StaleSlackBlocks = 8
 	}
 
 	// 填充每个节点 enclave 端点的缺省字段，并规整 role

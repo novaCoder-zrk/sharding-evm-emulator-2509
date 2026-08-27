@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/peer"
 
 	"tee-host/module/pb-enclave-host-go/common"
+	pbproof "tee-host/module/pb-proof-go"
 	chaincommon "tee-host/module/pb-to-chain-go/common"
 	"tee-host/module/readctx"
 	"tee-host/module/request/request_chain"
@@ -26,6 +27,8 @@ import (
 //
 // 详见 ENCLAVE_POOL_DESIGN.md §0 / §5.1。
 type Handler struct {
+	pbproof.UnimplementedEnclaveProofRpcServer // 带证明读取服务（enclave_handler_proof.go 实现）
+
 	log *logger.CMLogger
 
 	mu sync.Mutex

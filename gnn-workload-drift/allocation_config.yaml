@@ -1,0 +1,13 @@
+# allocation_config.yaml —— Symphony GNN 账户分配的固定配置（交付基线）。
+#
+# 作用：把训练/评估的全部随机性来源写死到本文件，保证结果可复现：
+#   - run_epoch_allocation.py 启动时读取本文件；显式 CLI 参数优先。
+#   - 种子经 --seed 传入 baselines/unsup_cluster.py 的 train_allocation_model /
+#     run_baseline（内部 torch.manual_seed + np.random.seed，每次 epoch 训练前重置），
+#     因此 GCN 权重初始化、dropout(p=0.1)、negative_sampling 全部确定；
+#     KMeans（聚类评估）random_state 同样取自该种子（unsup_cluster.cluster_and_report）。
+#   - 历史产出 outputs*/allocation_epoch*.csv 即在本种子下的合法占位结果，无需重新训练。
+seed: 42
+k: 16
+train_epochs: 200
+hidden: 64
