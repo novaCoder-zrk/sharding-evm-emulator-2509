@@ -23,6 +23,13 @@ type TxPool struct {
 	RWTxRegistry map[string]*Transaction
 	DepReverse   map[string]map[string]bool
 
+	// OCC 超时（params.OccTimeoutEnabled=1 时启用，见 pbftInside enforceOccTimeout）：
+	//   OccPendingSince[txHash]：本分片作为「源分片」扇出锁请求的时刻（等待各分片锁回复）；
+	//   OccLockedAt[txHash]：本分片作为「目标分片」完成本地加锁的时刻（等待 CommitRw/RevertRW 终态）。
+	// 两个视角可同时存在于同一分片（本分片 tx 也锁本分片状态）。
+	OccPendingSince map[string]time.Time
+	OccLockedAt     map[string]time.Time
+
 }
 
 func NewTxPool() *TxPool {
@@ -31,8 +38,10 @@ func NewTxPool() *TxPool {
 		RelayPool: make(map[uint64][]*Transaction),
 		Locked : make(map[string]map[uint64]bool),  // locked[txhash][shardid] = true/false
 		CrossStatus : make(map[string]string),      // crossStatus[txhash] = "waiting" | "commited" | "failed"
-		RWTxRegistry: make(map[string]*Transaction),
-		DepReverse:   make(map[string]map[string]bool),
+		RWTxRegistry:    make(map[string]*Transaction),
+		DepReverse:      make(map[string]map[string]bool),
+		OccPendingSince: make(map[string]time.Time),
+		OccLockedAt:     make(map[string]time.Time),
 	}
 }
 
@@ -271,4 +280,71 @@ func (txpool *TxPool) DependentsOf(txHash string) []string {
 		}
 	}
 	return res
+}
+// ---- OCC 超时（params.OccTimeoutEnabled=1 时由 pbftInside 每块调用） ----
+
+// MarkOccPending 源分片视角：记录扇出锁请求的时刻（等待各目标分片锁回复）。
+func (txpool *TxPool) MarkOccPending(txHash string) {
+	txpool.lock.Lock()
+	defer txpool.lock.Unlock()
+	txpool.OccPendingSince[txHash] = time.Now()
+}
+
+// MarkOccLocked 目标分片视角：记录本地完成加锁的时刻（等待 CommitRw/RevertRW）。
+func (txpool *TxPool) MarkOccLocked(txHash string) {
+	txpool.lock.Lock()
+	defer txpool.lock.Unlock()
+	txpool.OccLockedAt[txHash] = time.Now()
+}
+
+// ClearOcc 终态到达（CommitRw/RevertRW 已处理或超时已处置）后清除两侧时间戳。
+func (txpool *TxPool) ClearOcc(txHash string) {
+	txpool.lock.Lock()
+	defer txpool.lock.Unlock()
+	delete(txpool.OccPendingSince, txHash)
+	delete(txpool.OccLockedAt, txHash)
+}
+
+// ExpiredPending 返回「源分片等待锁回复」超过 timeout 的 txHash 列表。
+func (txpool *TxPool) ExpiredPending(timeout time.Duration) []string {
+	txpool.lock.Lock()
+	defer txpool.lock.Unlock()
+	return txpool.expiredLockedStub(txpool.OccPendingSince, timeout)
+}
+
+// ExpiredLockedHeld 返回「目标分片锁已持有但终态未到」超过 timeout 的 txHash 列表。
+func (txpool *TxPool) ExpiredLockedHeld(timeout time.Duration) []string {
+	txpool.lock.Lock()
+	defer txpool.lock.Unlock()
+	return txpool.expiredLockedStub(txpool.OccLockedAt, timeout)
+}
+
+// expiredLockedStub 假设已持锁：收集超时条目。
+func (txpool *TxPool) expiredLockedStub(m map[string]time.Time, timeout time.Duration) []string {
+	out := make([]string, 0)
+	for h, t := range m {
+		if time.Since(t) > timeout {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// ForceRevert 将卡死的 OCC 事务强制置为 reverted（单调：迟到的锁回复不会再翻转），
+// 返回 registry 中登记的 tx 对象（供扇出 RevertRW；可能为 nil）。
+func (txpool *TxPool) ForceRevert(txHash string) *Transaction {
+	txpool.lock.Lock()
+	defer txpool.lock.Unlock()
+	if v, ok := txpool.CrossStatus[txHash]; ok && (v == "commited" || v == "reverted") {
+		return txpool.RWTxRegistry[txHash] // 已终态，不翻转
+	}
+	txpool.CrossStatus[txHash] = "reverted"
+	return txpool.RWTxRegistry[txHash]
+}
+
+// RegisteredRWTx 返回 registry 中登记的 tx 对象（无则 nil）。
+func (txpool *TxPool) RegisteredRWTx(txHash string) *Transaction {
+	txpool.lock.Lock()
+	defer txpool.lock.Unlock()
+	return txpool.RWTxRegistry[txHash]
 }

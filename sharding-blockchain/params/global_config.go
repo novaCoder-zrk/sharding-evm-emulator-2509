@@ -59,6 +59,12 @@ var (
 	// EnableChallenge 四种 Challenge 的受理开关（论文 §IV-C2）：1 = 链侧接受并裁决
 	// challenge 提交；0 = 受理即拒（注册/质押不受此开关影响）。默认 0。
 	EnableChallenge = 0
+
+	// OCC 超时开关：1 = 启用 lock-then-commit 协议的超时回滚（等待锁回复/等待终态
+	// 超过 OccTimeoutSec 秒的 RWSetTx 强制回滚 + 强制解锁，防止锁泄漏与依赖级联阻塞）；
+	// 0 = 关闭（原行为：OCC 无超时处理，卡死即永久卡死）。默认 0。
+	OccTimeoutEnabled = 0
+	OccTimeoutSec     = 30
 )
 
 // network layer
@@ -103,6 +109,9 @@ type globalConfig struct {
 	TeeRpcEndPoints []string `json:"TeeRpcEndPoints"` // 每分片 tee-host 入口（enclave pool major），下标=shardID；可空
 
 	EnableChallenge int `json:"EnableChallenge"` // 1 = 启用四种 Challenge 受理/裁决；0 = 关闭
+
+	OccTimeoutEnabled int `json:"OccTimeoutEnabled"` // 1 = 启用 OCC 超时回滚；0 = 关闭（原行为）
+	OccTimeoutSec     int `json:"OccTimeoutSec"`     // OCC 超时阈值（秒）；建议 ≥ 数个出块间隔
 }
 
 func ReadConfigFile() {
@@ -163,6 +172,17 @@ func ReadConfigFile() {
 		EnableChallenge = 1
 	} else {
 		EnableChallenge = 0
+	}
+
+	if config.OccTimeoutEnabled != 0 {
+		OccTimeoutEnabled = 1
+	} else {
+		OccTimeoutEnabled = 0
+	}
+	if config.OccTimeoutSec > 0 {
+		OccTimeoutSec = config.OccTimeoutSec
+	} else {
+		OccTimeoutSec = 30
 	}
 }
 

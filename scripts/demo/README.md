@@ -16,6 +16,7 @@ bash scripts/demo/run_cross_shard_demo_pool.sh   # enclave pool 版（论文 §I
 | `VERIFY_MERKLE=1` | 跨分片读取的 Merkle proof 认证：分片 `ChainProofRpc` 生成 account/storage proof（Commit+重开模式），tee-host 捕获进 ReadContext 并随复执广播，enclave（master 与 guardian）逐项 `trie.VerifyProof` 验证（fail-closed），块末汇总 `Merkle proofs verified during execution: states=N accounts=M codes=K` | §IV-B2 |
 | `REGISTRY=1` | 流程结束后运行 enclave 注册/质押/Commit-Reveal 演示（见下） | §IV-C1 |
 | `CHALLENGE=1` | 把链侧 paramsConfig.json 的 `EnableChallenge` 置 1（challenge 受理开关）；检测提交还需 tee-host 侧 `enclave_pools.challenge.enable: true` | §IV-C2 |
+| `OCC_TIMEOUT_DEMO=1` | 把链侧 paramsConfig.json 的 `OccTimeoutEnabled` 置 1、`OccTimeoutSec` 置 2（远小于出块间隔，稳定触发超时回滚）：卡死的 RWSetTx 强制回滚 + 强制解锁，演示锁泄漏与依赖级联的处理 | §IV-B |
 
 示例：`VERIFY_MERKLE=1 REGISTRY=1 bash scripts/demo/run_cross_shard_demo_pool.sh`
 
@@ -82,13 +83,15 @@ cd ../..//sharding-blockchain && go run ./demotools/verify_assets ../scripts/dem
 "RpcEndPoint": "127.0.0.1:17178",
 "DatasetFile": "../scripts/demo/gen/txs.json",
 "AllocFilePath": "../scripts/demo/gen/alloc.json",
-"EnableChallenge": 0
+"EnableChallenge": 0,
+"OccTimeoutEnabled": 0,
+"OccTimeoutSec": 30
 ```
 
 ## 已知限制
 
 - 部署合约的代码只存在于部署分片；其他分片无法对“跨分片调用已部署合约”做本地检测。
   因此 demo 用真实部署（Counter_A，验证部署链路）+ alloc 预置合约（Counter_B/C，承载两个方向的跨分片调用）。
-- enclave 为 TCP 模拟（无 vsock/TEE 硬件）；OCC 无超时处理。
+- enclave 为 TCP 模拟（无 vsock/TEE 硬件）。OCC 超时回滚可由 `OccTimeoutEnabled` 开关控制（默认关）；开启后卡死的 RWSetTx 在源分片强制 `reverted`（尊重终态单调性 + 级联唤醒依赖）+ 目标分片强制解锁，防止锁泄漏毒化后续冲突事务。处置粒度为块级（每出块主节点检查一次，先于本轮中继）。
 - Merkle 证明生成采用「Commit+重开」模式（与 geth worker 一致），会重开分片 Statedb；仅建议在 `VERIFY_MERKLE=1` 的验证场景使用。
 - 注册的远程证明 ρ 为占位校验（真实场景为 Automata DCAP 链上验证）；Stale 裁决由分片自证高度（论文为 guardian 轻客户端 + QC）。

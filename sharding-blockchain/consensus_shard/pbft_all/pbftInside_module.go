@@ -151,6 +151,8 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 					tx.LockResult = lockresult // "locked" | "failed"
 					tx.RelayedRW = false
 					tx.Locked = true
+					// OCC 超时：目标分片视角，本地锁已持有，开始等待 CommitRw/RevertRW 终态
+					rphm.pbftNode.CurChain.Txpool.MarkOccLocked(txHash0(tx))
 					// send back to the sender shard to lock the states
 					originSender := tx.RWSendShard
 					tx.RWSendShard = rphm.pbftNode.ShardID
@@ -175,6 +177,8 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 							rphm.pbftNode.CurChain.Txpool.AddRelayTx(tx, shardid)
 						}
 						rphm.wakeDependents(txHash)
+						// OCC 超时：终态已定并扇出，撤销两侧超时跟踪
+						rphm.pbftNode.CurChain.Txpool.ClearOcc(txHash)
 					}
 
 				case tx.CommitRw:
@@ -204,6 +208,7 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 					}
 					fmt.Printf("[Demo] Cross shard transaction finalized: txHash=%x committed on shard %d (writes=%d reads=%d accounts=%d)\n",
 						tx.TxHash, rphm.pbftNode.ShardID, len(tx.RWSetTx.WriteSet), len(tx.RWSetTx.ReadSet), len(tx.RWSetTx.Accounts))
+					rphm.pbftNode.CurChain.Txpool.ClearOcc(txHash0(tx))
 				case tx.RevertRW:
 					// do the unlock action
 					for _, rs := range tx.RWSetTx.ReadSet  {
@@ -220,8 +225,8 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 						}
 						rphm.pbftNode.CurChain.UnLockState(string(tx.TxHash), ws.Addr, ws.Key)
 					}
+					rphm.pbftNode.CurChain.Txpool.ClearOcc(txHash0(tx))
 
-				
 				default:
 					// newly received RWSetTx
 					// need to send RWSetTx to excution
@@ -257,8 +262,9 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 						rphm.pbftNode.CurChain.Txpool.GetUnlocked()
 
 					}
-					
-					
+					// OCC 超时：源分片视角，锁请求已扇出，开始等待各分片锁回复
+					rphm.pbftNode.CurChain.Txpool.MarkOccPending(txHash)
+
 				}
 				
 			}
@@ -268,6 +274,8 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 		// if params.RelayWithMerkleProof == 1 {
 		// 	rphm.pbftNode.RelayWithProofSend(block)
 		// } else {
+		// OCC 超时处置先于本轮中继：回滚扇出复用同一 RelayPool，随本轮一起发送
+		rphm.enforceOccTimeout()
 		rphm.pbftNode.RelayMsgSend()
 		
 		csctxRoot := chain.GetCSCTxTreeRoot(block.Body)
@@ -415,5 +423,70 @@ func (rphm *RawRelayPbftExtraHandleMod) fanOutTerminal(txHash string, status str
 		yTx.RWSendShard = rphm.pbftNode.CurChain.ChainConfig.ShardID
 		yTx.RWRecvShard = shardid
 		rphm.pbftNode.CurChain.Txpool.AddRelayTx(yTx, shardid)
+	}
+}
+
+// txHash0 RWSetTx 的字符串 txHash（OCC 跟踪键）。
+func txHash0(tx *core.Transaction) string {
+	return string(tx.TxHash)
+}
+
+// enforceOccTimeout OCC 超时处置（params.OccTimeoutEnabled=1 时每块由主节点调用，
+// 先于本轮 RelayMsgSend，使回滚扇出随本轮中继一起发送）：
+//
+//  1. 源分片视角：扇出锁请求后超过 OccTimeoutSec 仍未收齐锁回复 / 仍未达终态
+//     （含 Deps 门控卡死）→ ForceRevert（CrossStatus 单调置 reverted，迟到回复不再
+//     翻转）→ 按 RevertRW 扇出到全部目标分片（含本分片回环解锁）→ 级联唤醒依赖
+//     （后续 tx 依 RecheckCommit 级联回滚）。
+//  2. 目标分片视角：本地已加锁但 CommitRw/RevertRW 终态迟迟未到（终态中继丢失/
+//     源分片失联）→ 本地强制解锁，防止锁泄漏毒化后续冲突事务。
+//
+// 处置粒度为块级（每出块检查一次），OccTimeoutSec 应设置为数个出块间隔以上，
+// 否则正常在途事务会被误回滚。
+func (rphm *RawRelayPbftExtraHandleMod) enforceOccTimeout() {
+	if params.OccTimeoutEnabled != 1 || params.OccTimeoutSec <= 0 {
+		return
+	}
+	timeout := time.Duration(params.OccTimeoutSec) * time.Second
+	pool := rphm.pbftNode.CurChain.Txpool
+
+	// 1) 源分片：等待锁回复 / 等待终态超时 → 强制回滚
+	for _, h := range pool.ExpiredPending(timeout) {
+		prev := pool.GetCrossStatus(h)
+		if prev == "commited" || prev == "reverted" {
+			// 终态已定（本轮 Locked 分支已扇出），仅清理超时跟踪
+			pool.ClearOcc(h)
+			continue
+		}
+		pool.ForceRevert(h)
+		fmt.Printf("[Demo] OCC timeout: txHash=%x waited %v on shard %d without full lock replies, reverting (origin)\n",
+			h, timeout, rphm.pbftNode.ShardID)
+		rphm.fanOutTerminal(h, "reverted")
+		rphm.wakeDependents(h)
+		pool.ClearOcc(h)
+	}
+
+	// 2) 目标分片：锁长期无人认领（终态中继丢失）→ 本地强制解锁
+	for _, h := range pool.ExpiredLockedHeld(timeout) {
+		tx := pool.RegisteredRWTx(h)
+		if tx == nil || tx.RWSetTx == nil {
+			pool.ClearOcc(h)
+			continue
+		}
+		for _, rs := range tx.RWSetTx.ReadSet {
+			if rphm.pbftNode.CurChain.Get_PartitionMap(rs.Addr) != rphm.pbftNode.ShardID {
+				continue
+			}
+			rphm.pbftNode.CurChain.UnLockState(h, rs.Addr, rs.Key)
+		}
+		for _, ws := range tx.RWSetTx.WriteSet {
+			if rphm.pbftNode.CurChain.Get_PartitionMap(ws.Addr) != rphm.pbftNode.ShardID {
+				continue
+			}
+			rphm.pbftNode.CurChain.UnLockState(h, ws.Addr, ws.Key)
+		}
+		fmt.Printf("[Demo] OCC timeout: txHash=%x locks held %v on shard %d without terminal, force unlocking (target)\n",
+			h, timeout, rphm.pbftNode.ShardID)
+		pool.ClearOcc(h)
 	}
 }

@@ -20,6 +20,10 @@
 #                    追加校验标记 “Merkle proofs verified during execution”。
 #   REGISTRY=1       流程结束后运行 enclave 注册/质押/Commit-Reveal 演示（论文 §IV-C1）。
 #   CHALLENGE=1      将链侧 paramsConfig.json 的 EnableChallenge 置 1（challenge 受理开关）。
+#   OCC_TIMEOUT_DEMO=1 开启 OCC 超时回滚（OccTimeoutEnabled=1, OccTimeoutSec=2）。
+#                    2s 远小于 OCC 跨块耗时（出块间隔 5s），锁回复必然超时 → 真实触发
+#                    「源分片强制回滚 / 目标分片强制解锁」路径；此时事务被回滚，
+#                    脚本跳过最终状态断言，仅校验 OCC timeout 标记。
 #
 # 用法：bash scripts/demo/run_cross_shard_demo_pool.sh
 #       VERIFY_MERKLE=1 REGISTRY=1 bash scripts/demo/run_cross_shard_demo_pool.sh
@@ -28,6 +32,7 @@ set -u
 VERIFY_MERKLE="${VERIFY_MERKLE:-0}"
 REGISTRY="${REGISTRY:-0}"
 CHALLENGE="${CHALLENGE:-0}"
+OCC_TIMEOUT_DEMO="${OCC_TIMEOUT_DEMO:-0}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DEMO="$ROOT/scripts/demo"
 LOGDIR="$DEMO/logs-pool"
@@ -51,8 +56,16 @@ cfg = json.load(open(p))
 cfg["TeeRpcEndPoints"] = ["127.0.0.1:17178", "127.0.0.1:17188"]  # shard0/shard1 的 pool major
 import os as _os
 cfg["EnableChallenge"] = 1 if _os.environ.get("CHALLENGE") == "1" else 0
+if _os.environ.get("OCC_TIMEOUT_DEMO") == "1":
+    cfg["OccTimeoutEnabled"] = 1
+    cfg["OccTimeoutSec"] = 2   # 远小于跨块 OCC 耗时，稳定触发超时回滚
+else:
+    cfg["OccTimeoutEnabled"] = 0
+    cfg["OccTimeoutSec"] = 30
 json.dump(cfg, open(p, "w"), indent=2)
-print("  TeeRpcEndPoints =", cfg["TeeRpcEndPoints"], "EnableChallenge =", cfg["EnableChallenge"])
+print("  TeeRpcEndPoints =", cfg["TeeRpcEndPoints"],
+      "EnableChallenge =", cfg["EnableChallenge"],
+      "OccTimeout =", cfg["OccTimeoutEnabled"], "/", cfg["OccTimeoutSec"], "s")
 PYEOF
 
 HOST_CFG_DIR="$LOGDIR/cfg"
@@ -176,6 +189,11 @@ if [ "$VERIFY_MERKLE" = "1" ]; then
   MARKERS["Merkle proof verified"]="enclave-s0-major.log|enclave-s1-major.log"
   MARKERS["Merkle proofs verified during execution"]="enclave-s0-major.log|enclave-s1-major.log|enclave-s0-guard.log|enclave-s1-guard.log"
 fi
+if [ "$OCC_TIMEOUT_DEMO" = "1" ]; then
+  MARKERS["OCC timeout"]="shard*.log"
+  # 超时模式下事务被回滚，不应出现 finalized（其缺席正是回滚生效的证明）
+  unset MARKERS["Cross shard transaction finalized"]
+fi
 elapsed=0
 while :; do
   all=1
@@ -233,13 +251,28 @@ for f in host-s0-guard.log host-s1-guard.log; do
   echo "  $f: match=true x$n"
 done
 
+if [ "$OCC_TIMEOUT_DEMO" = "1" ]; then
+  echo "--- OCC 超时处置统计（超时模式下事务被回滚，状态保持初始值）---"
+  for f in shard0_node0.log shard1_node0.log; do
+    n=$(grep -c "\[Demo\] OCC timeout" "$LOGDIR/$f" 2>/dev/null || echo 0)
+    echo "  $f: OCC timeout 处置 x$n"
+  done
+fi
 echo "--- 最终合约状态 ---"
-echo "  Counter_B（shard1，初始 100 → 期望 122）:"
-query_retry "127.0.0.1:12887" "$CB" "122" || PASS=0
-echo "  Counter_C（shard0，初始 200 → 期望 206）:"
-query_retry "127.0.0.1:12886" "$CC" "206" || PASS=0
-echo "  Counter_A（shard0 真实部署 → 期望 0）:"
-query_retry "127.0.0.1:12886" "$CA" "0" || PASS=0
+# OCC 超时模式下跨片事务被强制回滚，状态不前进 → 期望保持初始值；
+# 默认模式下事务正常提交 → 期望最终值（B:100→122, C:200→206, A:0→0）。
+if [ "$OCC_TIMEOUT_DEMO" = "1" ]; then
+  WANT_B=100; WANT_C=200; WANT_A=0
+  echo "  （超时模式：事务已回滚，预期保持初始值）"
+else
+  WANT_B=122; WANT_C=206; WANT_A=0
+fi
+echo "  Counter_B（shard1，期望 $WANT_B）:"
+query_retry "127.0.0.1:12887" "$CB" "$WANT_B" || PASS=0
+echo "  Counter_C（shard0，期望 $WANT_C）:"
+query_retry "127.0.0.1:12886" "$CC" "$WANT_C" || PASS=0
+echo "  Counter_A（shard0 真实部署，期望 $WANT_A）:"
+query_retry "127.0.0.1:12886" "$CA" "$WANT_A" || PASS=0
 
 if [ "$REGISTRY" = "1" ]; then
   echo "--- enclave 注册 / 质押 / Commit-Reveal 演示（configuration shard = 127.0.0.1:12886）---"
