@@ -9,5 +9,6 @@
 #   - 历史产出 outputs*/allocation_epoch*.csv 即在本种子下的合法占位结果，无需重新训练。
 seed: 42
 k: 16
-train_epochs: 200
+train_epochs: 300
+patience: 20
 hidden: 64

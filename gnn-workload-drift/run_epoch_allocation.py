@@ -183,7 +183,9 @@ def main() -> None:
                              "and evaluate on the same data (all epochs are evaluated, including the "
                              "first). Default: train on epochs < t and evaluate on epoch t.")
     parser.add_argument("--top_k", type=int, default=0, help="Keep top-K active training addresses (0=all)")
-    parser.add_argument("--train_epochs", type=int, default=200, help="GNN training epochs per epoch")
+    parser.add_argument("--train_epochs", type=int, default=300, help="GNN training epochs per epoch")
+    parser.add_argument("--patience", type=int, default=20,
+                        help="Early stopping patience: stop if loss does not decrease for this many epochs (0=disabled)")
     parser.add_argument("--neg_ratio", type=float, default=1.0,
                         help="Negative samples per positive edge in L_rec; lower it (e.g. 0.1) for "
                              "large graphs — negative sampling is the main per-round CPU cost")
@@ -250,6 +252,7 @@ def main() -> None:
             hidden=args.hidden,
             lr=args.lr,
             epochs=args.train_epochs,
+            patience=args.patience,
             neg_ratio=args.neg_ratio,
             lambda_balance=args.lambda_balance,
             lambda_entropy=args.lambda_entropy,

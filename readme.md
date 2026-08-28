@@ -28,3 +28,16 @@ To launch the enclave, we run:
 
 sudo enclave-cli run-enclave --cpu-count 2 --memory 1024 --eif-path enclave.eif
 ```
+
+---
+
+## Documentation
+
+| Document | Language | Description |
+|---|---|---|
+| [COMPONENTS.md](./COMPONENTS.md) | 中文 | 组件说明：各组件职责、关键文件、端到端数据流 |
+| [COMPONENTS_EN.md](./COMPONENTS_EN.md) | English | Component descriptions, key files, end-to-end data flow |
+| [BUILD_AND_RUN.md](./BUILD_AND_RUN.md) | 中文 | 编译与运行：各模块构建方式 + 端到端联调 |
+| [BUILD_AND_RUN_EN.md](./BUILD_AND_RUN_EN.md) | English | Build & run instructions + end-to-end integration |
+
+> 一键端到端 demo（推荐先跑）：`bash scripts/demo/run_cross_shard_demo.sh`（单 enclave）或 `bash scripts/demo/run_cross_shard_demo_pool.sh`（enclave pool）。详见 `scripts/demo/README.md`。

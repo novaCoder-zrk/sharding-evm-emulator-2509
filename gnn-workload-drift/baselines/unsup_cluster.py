@@ -139,7 +139,8 @@ def train_allocation_model(
     k: int,
     hidden: int = 64,
     lr: float = 3e-4,
-    epochs: int = 200,
+    epochs: int = 300,
+    patience: int = 20,
     dropout: float = 0.1,
     neg_ratio: float = 1.0,
     lambda_balance: float = 0.5,
@@ -172,6 +173,9 @@ def train_allocation_model(
     if prev_mask is not None:
         prev_mask = prev_mask.to(device)
 
+    best_loss = float("inf")
+    patience_counter = 0
+
     for ep in range(epochs):
         encoder.train()
         opt.zero_grad()
@@ -189,6 +193,19 @@ def train_allocation_model(
             loss = loss + lambda_mig * loss_mig
         loss.backward()
         opt.step()
+
+        # Early stopping: stop if total loss does not decrease for `patience` epochs
+        if patience > 0:
+            loss_val = loss.item()
+            if loss_val < best_loss:
+                best_loss = loss_val
+                patience_counter = 0
+            else:
+                patience_counter += 1
+                if patience_counter >= patience:
+                    print(f"{log_prefix} early stopping at epoch {ep+1}/{epochs} (best loss {best_loss:.4f})")
+                    break
+
         if (ep + 1) % max(1, epochs // 5) == 0:
             print(
                 f"{log_prefix} epoch {ep+1}/{epochs} rec={loss_rec.item():.4f} bal={loss_bal.item():.4f} "
@@ -320,7 +337,9 @@ def main():
     parser = argparse.ArgumentParser(description="GNN-based account allocation (Symphony IV-D)")
     parser.add_argument("--graph_pt", required=True, help="Path to .pt saved PyG Data")
     parser.add_argument("--mode", choices=["baseline", "balanced"], default="balanced")
-    parser.add_argument("--epochs", type=int, default=200)
+    parser.add_argument("--epochs", type=int, default=300)
+    parser.add_argument("--patience", type=int, default=20,
+                        help="Early stopping patience: stop if loss does not decrease for this many epochs (0=disabled)")
     parser.add_argument("--hidden", type=int, default=64)
     parser.add_argument("--emb_dim", type=int, default=32, help="Baseline mode embedding size")
     parser.add_argument("--k", type=int, default=10, help="Number of shards")
@@ -357,6 +376,7 @@ def main():
             hidden=args.hidden,
             lr=args.lr,
             epochs=args.epochs,
+            patience=args.patience,
             dropout=args.dropout,
             neg_ratio=args.neg_ratio,
             lambda_balance=args.lambda_balance,
