@@ -4,8 +4,6 @@
 // 分片侧 rpc_handler 实现（configuration shard 语义：谁接收谁记录），tee-host
 // 侧 module/challenge 检测到异常后作为客户端提交；demotools 也用它驱动注册演示。
 //
-// 学术验证简化（均已在代码注释注明）：
-//   - 注册阶段的 TEE 远程证明 ρ 仅做占位校验（真实场景为 Automata DCAP 链上验证）；
 //   - epoch 时序由调用顺序隐式表达（Register → Reveal → FinalizeEpoch），不按块高开窗；
 //   - Stale challenge 用分片自身高度裁决，未实现 guardian 轻客户端 + QC 头部证据。
 
@@ -39,7 +37,7 @@ type RegisterEnclaveRequest struct {
 	EnclaveId     string `protobuf:"bytes,1,opt,name=enclave_id,json=enclaveId,proto3" json:"enclave_id,omitempty"`             // e_id：enclave 实例 ID
 	PublicKey     string `protobuf:"bytes,2,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`             // pk_o：enclave 签名公钥（PEM/hex）
 	CommitmentHex string `protobuf:"bytes,3,opt,name=commitment_hex,json=commitmentHex,proto3" json:"commitment_hex,omitempty"` // c = Hash(r)，hex
-	Attestation   string `protobuf:"bytes,4,opt,name=attestation,proto3" json:"attestation,omitempty"`                          // ρ：远程证明占位（"sim-attest-" 前缀视为通过）
+	Attestation   string `protobuf:"bytes,4,opt,name=attestation,proto3" json:"attestation,omitempty"`                          // ρ：远程证明；"sim-attest-" 前缀为占位（直接通过），否则为 hex 编码的 DCAP v3 quote（链上 AutomataDcapV3Attestation 合约验证）
 	Stake         string `protobuf:"bytes,5,opt,name=stake,proto3" json:"stake,omitempty"`                                      // 质押金额（十进制字符串）
 }
 

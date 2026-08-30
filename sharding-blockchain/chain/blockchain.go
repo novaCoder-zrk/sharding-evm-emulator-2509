@@ -7,6 +7,7 @@ import (
 	"blockEmulator/core"
 	"blockEmulator/params"
 	"blockEmulator/storage"
+	"blockEmulator/tee_attestation"
 	"blockEmulator/utils"
 	"blockEmulator/statedb"
 	"bytes"
@@ -238,6 +239,16 @@ func NewBlockChain(cc *params.ChainConfig) (*BlockChain, error) {
 	}
 
 	evm := core.BuildEvm(*env, statedb, ethConfig, vmConfig, params.ShardNum)
+
+	// TEE 远程认证：配置了 params.AttestationContractBin 时，在创世状态上
+	// 确定性部署 AutomataDcapV3Attestation 合约（所有节点执行相同部署，
+	// 合约地址 = crypto.CreateAddress(固定 deployer, 0)，全网一致）；
+	// 未配置则 no-op，注册流程保持 "sim-attest-" 占位校验（原行为）。
+	if addr, ok, err := tee_attestation.MaybeDeployAttestationContract(statedb, env, ethConfig, vmConfig, params.ShardNum); err != nil {
+		return nil, fmt.Errorf("deploy attestation contract: %v", err)
+	} else if ok {
+		fmt.Printf("[Demo] Automata DCAP v3 attestation contract deployed at %s\n", addr.Hex())
+	}
 
 	bc := &BlockChain{
 		ChainConfig:  cc,

@@ -23,6 +23,19 @@ type EnclaveServerConfig struct {
 	// Merkle proof（论文 §IV-B2）；失败即中止执行。默认 false = 原无证明路径。
 	// 对端 tee-host 需同步开启 sharding.verify_merkle。
 	VerifyMerkle bool `mapstructure:"verify_merkle"`
+
+	// Attestation 远程证明（DCAP v3 quote）生成配置，见 attestation 包。
+	Attestation AttestationConfig `mapstructure:"attestation"`
+}
+
+// AttestationConfig 远程证明来源配置。Provider 缺省 "sim"（占位证明，
+// 链侧 "sim-attest-" 前缀直接通过）；"file" 读取预生成的真实 DCAP v3 quote，
+// 由链上 AutomataDcapV3Attestation 合约验证。
+type AttestationConfig struct {
+	Provider  string `mapstructure:"provider"`   // "sim"（默认）| "file"
+	QuoteFile string `mapstructure:"quote_file"` // provider=file：DCAP v3 quote 文件（hex/base64）
+	QuoteOut  string `mapstructure:"quote_out"`  // 生成的证明写出路径（供注册 demotool -quotes 读取）
+	EnclaveID string `mapstructure:"enclave_id"` // sim 模式的占位 ID（缺省以公钥摘要派生）
 }
 
 // Config 全局配置，由 Load 填充。

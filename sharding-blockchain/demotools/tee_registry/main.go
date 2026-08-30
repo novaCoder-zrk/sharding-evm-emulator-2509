@@ -4,6 +4,11 @@
 // RegisterEnclave → RevealEnclave → FinalizeEpoch → GetStakeLedger，
 // 完整走一遍论文 §IV-C1 的注册-质押-揭示-随机分配流程。
 //
+// 远程证明 ρ：默认使用 "sim-attest-" 占位证明；传入 -quotes <dir> 后，
+// 若目录中存在 <enclave_id>.quote（tee-enclave 写出的 DCAP v3 quote，
+// hex 编码）则以真实证明上链，由链上 AutomataDcapV3Attestation 合约验证；
+// 可选 <enclave_id>.pk 提供 enclave 签名公钥（缺省退回 sim-pk 占位）。
+//
 // 用法（demo 起来之后）：
 //
 //	cd sharding-blockchain && go run ./demotools/tee_registry \
@@ -18,6 +23,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"google.golang.org/grpc"
 
@@ -37,6 +44,7 @@ func main() {
 	endpoint := flag.String("endpoint", "127.0.0.1:12886", "configuration shard rpc endpoint")
 	opFile := flag.String("operators", "../scripts/demo/registry_operators.json", "operators JSON")
 	shards := flag.Int("shards", 2, "shard num K")
+	quotesDir := flag.String("quotes", "", "quote 目录：<id>.quote（hex DCAP quote）+ 可选 <id>.pk；缺省用占位证明")
 	flag.Parse()
 
 	data, err := os.ReadFile(*opFile)
@@ -64,11 +72,12 @@ func main() {
 	for _, op := range ops.Operators {
 		nonce := sha256.Sum256([]byte("symphony-registry:" + op.ID))
 		nonces[op.ID] = nonce[:]
+		pk, attestation := loadAttestation(*quotesDir, op.ID)
 		resp, err := c.RegisterEnclave(ctx, &pbchallenge.RegisterEnclaveRequest{
 			EnclaveId:     op.ID,
-			PublicKey:     "sim-pk-" + op.ID, // 演示身份：真实场景为 enclave 生成的签名公钥
+			PublicKey:     pk,
 			CommitmentHex: hex.EncodeToString(hashCommitment(nonce[:])),
-			Attestation:   "sim-attest-" + op.ID, // 占位远程证明
+			Attestation:   attestation,
 			Stake:         op.Stake,
 		})
 		if err != nil {
@@ -131,4 +140,27 @@ func main() {
 func hashCommitment(nonce []byte) []byte {
 	c := sha256.Sum256(nonce)
 	return c[:]
+}
+
+// loadAttestation 读取运营方的远程证明与公钥：quotesDir 为空或文件缺失时
+// 退回 "sim-pk-" / "sim-attest-" 占位（无真实 TEE 的演示路径，链上直接放行）。
+// 文件存在时返回 (enclave 公钥, hex 编码的 DCAP v3 quote)，由链上
+// AutomataDcapV3Attestation 合约完成真实验证。
+func loadAttestation(quotesDir, id string) (publicKey, attestation string) {
+	publicKey = "sim-pk-" + id
+	attestation = "sim-attest-" + id
+	if quotesDir == "" {
+		return publicKey, attestation
+	}
+	if q, err := os.ReadFile(filepath.Join(quotesDir, id+".quote")); err == nil {
+		if s := strings.TrimSpace(string(q)); s != "" {
+			attestation = s
+		}
+	}
+	if p, err := os.ReadFile(filepath.Join(quotesDir, id+".pk")); err == nil {
+		if s := strings.TrimSpace(string(p)); s != "" {
+			publicKey = s
+		}
+	}
+	return publicKey, attestation
 }

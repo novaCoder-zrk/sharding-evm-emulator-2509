@@ -8,6 +8,7 @@ import (
 	"syscall"
 
 	"github.com/ethereum/go-ethereum/core/request"
+	"tee-enclave/attestation"
 	"tee-enclave/conf"
 	"tee-enclave/server"
 	"tee-enclave/signer"
@@ -59,6 +60,29 @@ func main() {
 	}
 	fmt.Println("gen key pair successfully")
 	fmt.Printf("public key: %s\n", pub)
+
+	// 生成远程证明 ρ（DCAP v3 quote；provider=sim 时为占位证明），其 report
+	// data 绑定上述签名公钥 pk_o；写出后由注册流程（demotool -quotes 目录）
+	// 读取并上链，经链上 AutomataDcapV3Attestation 合约验证。
+	// 生成失败不阻断 enclave 启动（演示路径默认 sim 占位证明）。
+	{
+		ac := conf.Config.Attestation
+		var provider attestation.Provider
+		if ac.Provider == "file" {
+			provider = &attestation.FileQuoteProvider{Path: ac.QuoteFile}
+		} else {
+			provider = &attestation.SimQuoteProvider{EnclaveID: ac.EnclaveID}
+		}
+		if att, err := attestation.Generate(provider, pub); err != nil {
+			fmt.Printf("attestation generate failed: %s (continue without quote output)\n", err.Error())
+		} else if ac.QuoteOut != "" {
+			if err := attestation.SaveToFile(ac.QuoteOut, att); err != nil {
+				fmt.Printf("attestation write %s failed: %s\n", ac.QuoteOut, err.Error())
+			} else {
+				fmt.Printf("attestation (provider=%s) written to %s\n", ac.Provider, ac.QuoteOut)
+			}
+		}
+	}
 
 	rpcServer, err := server.NewRpcServer()
 	if err != nil {

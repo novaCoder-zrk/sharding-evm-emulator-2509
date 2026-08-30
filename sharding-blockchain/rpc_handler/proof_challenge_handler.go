@@ -19,6 +19,7 @@ import (
 
 	"blockEmulator/chain"
 	"blockEmulator/params"
+	"blockEmulator/tee_attestation"
 	"blockEmulator/tee_registry"
 
 	pbproof "tee-host/module/pb-proof-go"
@@ -146,6 +147,22 @@ type ChallengeHandler struct {
 
 func NewChallengeHandler() *ChallengeHandler {
 	tee_registry.SetHeightGetter(currentHeight)
+	// 注入链上远程认证验证器：非占位证明（hex 编码的 DCAP v3 quote）经
+	// AutomataDcapV3Attestation 合约 verifyAndAttestOnChain 在链上验证。
+	// 闭包在调用时读取 chain.GlobalChain，规避启动时序问题。
+	tee_registry.SetAttestationVerifier(func(attestation, publicKey string) (bool, string) {
+		if chain.GlobalChain == nil || chain.GlobalChain.Statedb == nil ||
+			chain.GlobalChain.Env == nil || chain.GlobalChain.EVM == nil {
+			return false, "chain not initialized"
+		}
+		view := tee_attestation.ChainView{
+			Statedb:     chain.GlobalChain.Statedb,
+			Env:         chain.GlobalChain.Env,
+			ChainConfig: chain.GlobalChain.EVM.ChainConfig(),
+			ShardNum:    params.ShardNum,
+		}
+		return tee_attestation.VerifyRegistrationAttestation(attestation, publicKey, view)
+	})
 	return &ChallengeHandler{}
 }
 

@@ -4,8 +4,7 @@
 // 分片侧 rpc_handler 实现（configuration shard 语义：谁接收谁记录），tee-host
 // 侧 module/challenge 检测到异常后作为客户端提交；demotools 也用它驱动注册演示。
 //
-// 学术验证简化（均已在代码注释注明）：
-//   - 注册阶段的 TEE 远程证明 ρ 仅做占位校验（真实场景为 Automata DCAP 链上验证）；
+//     AutomataDcapV3Attestation 合约验证（sharding-blockchain/tee_attestation）；
 //   - epoch 时序由调用顺序隐式表达（Register → Reveal → FinalizeEpoch），不按块高开窗；
 //   - Stale challenge 用分片自身高度裁决，未实现 guardian 轻客户端 + QC 头部证据。
 syntax = "proto3";
@@ -39,7 +38,9 @@ message RegisterEnclaveRequest {
   string enclave_id = 1;    // e_id：enclave 实例 ID
   string public_key = 2;    // pk_o：enclave 签名公钥（PEM/hex）
   string commitment_hex = 3; // c = Hash(r)，hex
-  string attestation = 4;   // ρ：远程证明占位（"sim-attest-" 前缀视为通过）
+  string attestation = 4;   // ρ：远程证明。"sim-attest-" 前缀为占位（直接通过）；
+                            // 否则为 hex 编码的 DCAP v3 quote，由链上
+                            // AutomataDcapV3Attestation 合约验证
   string stake = 5;         // 质押金额（十进制字符串）
 }
 

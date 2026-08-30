@@ -1,16 +1,3 @@
-// Package tee_registry 实现 Symphony（论文 §IV-C）的 enclave 注册、质押与
-// Commit-Reveal 分片分配，以及四种 Challenge 的裁决记账。
-//
-// 与论文的对应与简化：
-//   - 论文：TEE operator 向 configuration shard 的管理合约提交注册元组
-//     (e_id, ρ, pk_o, c)、质押代币；Reveal Phase 揭示 r（不揭示者没收质押）；
-//     epoch 种子 Re = Hash(r1 ⊕ … ⊕ rk)，S_o = Hash(Re‖pk) mod K，
-//     分片内 Hash(Re‖pk) 最小者为 major。
-//   - 本实现：管理合约语义落在链侧内存账本（进程内单例）+ JSON 持久化；
-//     远程证明 ρ 仅做占位校验（真实场景为 Automata DCAP 链上验证，见论文脚注，
-//     属本验证项目排除项）；epoch 时序由调用顺序表达（Register→Reveal→FinalizeEpoch）。
-//
-// 质押账本同时是四种 Challenge 罚没/奖励的记账载体（challenge.go）。
 package tee_registry
 
 import (
@@ -21,6 +8,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -29,7 +17,7 @@ import (
 	"blockEmulator/params"
 )
 
-// Status enclave 生命周期状态。
+// Status enclave 
 const (
 	StatusRegistered = "registered"
 	StatusRevealed   = "revealed"
@@ -97,12 +85,37 @@ func Global() *Registry {
 	return global
 }
 
-// ---- 注册 / 质押 / Commit-Reveal ----
 
-// simulateAttestationValid 占位校验远程证明 ρ：非空且带 sim-attest- 前缀即通过。
-// （论文采用 Automata DCAP 链上证书链验证，属交付排除项。）
-func simulateAttestationValid(attestation string) bool {
-	return len(attestation) > 0 && attestation[:len("sim-attest-")] == "sim-attest-"
+// SimAttestationPrefix 占位远程证明前缀（无真实 TEE 的演示路径）。
+const SimAttestationPrefix = "sim-attest-"
+
+// attestationVerifier 链上远程证明验证器，由 rpc_handler 注入
+// （tee_attestation.VerifyRegistrationAttestation：调用链上 Automata DCAP v3
+// attestation 合约验证 quote，并校验 report data 与 pk_o 的绑定）。
+// 为 nil 时非占位证明一律拒绝。
+var attestationVerifier func(attestation, publicKey string) (bool, string)
+
+// SetAttestationVerifier 注入链上验证器（与 SetHeightGetter 同型，避免
+// tee_registry 依赖 chain 包造成环形引用）。
+func SetAttestationVerifier(f func(attestation, publicKey string) (bool, string)) {
+	attestationVerifier = f
+}
+
+// verifyAttestation 校验注册附带的远程证明 ρ：
+//   - "sim-attest-" 前缀：占位证明，直接通过（演示路径，保持原行为）；
+//   - 否则视为 hex 编码的 DCAP v3 quote，委派链上验证器（Automata DCAP
+//     合约 verifyAndAttestOnChain）完成认证。
+func verifyAttestation(attestation, publicKey string) (bool, string) {
+	if attestation == "" {
+		return false, "empty attestation"
+	}
+	if strings.HasPrefix(attestation, SimAttestationPrefix) {
+		return true, ""
+	}
+	if attestationVerifier == nil {
+		return false, "attestation is not a sim placeholder and no on-chain DCAP verifier is configured"
+	}
+	return attestationVerifier(attestation, publicKey)
 }
 
 // Register Registration Phase：登记 (e_id, ρ, pk, c=Hash(r)) 并锁定质押。
@@ -110,8 +123,8 @@ func (r *Registry) Register(enclaveID, publicKey, commitmentHex, attestation, st
 	if enclaveID == "" || publicKey == "" || commitmentHex == "" {
 		return false, "empty field in registration tuple"
 	}
-	if !simulateAttestationValid(attestation) {
-		return false, `attestation invalid (expect non-empty "sim-attest-..." placeholder)`
+	if ok, reason := verifyAttestation(attestation, publicKey); !ok {
+		return false, "attestation invalid: " + reason
 	}
 	stake, ok := new(big.Int).SetString(stakeStr, 10)
 	if !ok || stake.Sign() <= 0 {
@@ -218,7 +231,7 @@ func (r *Registry) FinalizeEpoch(shardNum uint64) (bool, string) {
 		rec.ShardID = new(big.Int).SetBytes(score[:]).Uint64() % shardNum
 		rec.IsMajor = false
 	}
-	// 每分片内 score 最小者为 major（论文 §IV-C1）
+	// 每分片内 score 最小者为 major
 	best := make(map[uint64]string)
 	for _, id := range r.order {
 		rec := r.records[id]

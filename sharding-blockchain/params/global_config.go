@@ -78,6 +78,25 @@ var (
 	GnnPython = "python3"
 	// GnnOutDir 是 GNN 输入 CSV / allocation_epoch*.csv 的读写目录。
 	GnnOutDir = "../GNN/outputs"
+
+	// ---- TEE 远程认证的链上验证（Automata DCAP v3，论文 §IV-C1 注册阶段 ρ） ----
+	// 均缺省为空 = 不启用链上验证，注册退回 "sim-attest-" 占位校验（原行为）。
+	//
+	// AttestationContractAddr 已部署的 AutomataDcapV3Attestation 合约地址
+	// （链外预先部署时直接配置，优先级高于创世部署）。
+	AttestationContractAddr = ""
+	// AttestationContractBin 合约创建字节码来源：裸 hex 文件（.bin）或 forge
+	// 产物 JSON（out/AutomataDcapV3Attestation.sol/AutomataDcapV3Attestation.json）。
+	// 配置后各节点在创世状态上确定性部署该合约（见 tee_attestation 包）。
+	AttestationContractBin = ""
+	// AttestationPCCS 合约构造参数：on-chain PCCS 栈各合约地址，key ∈
+	// {enclave_id_dao, enclave_id_helper, pck_helper, tcb_dao, tcb_helper,
+	//  crl_helper, pcs_dao}；缺省项按零地址处理（此时 quote 验证必然失败）。
+	AttestationPCCS map[string]string
+	// AttestationRisc0Verifier / AttestationRisc0ImageID 仅 ZK 路径使用，
+	// 链上完整验证（verifyAndAttestOnChain）可留空/零值。
+	AttestationRisc0Verifier = ""
+	AttestationRisc0ImageID  = ""
 )
 
 // network layer
@@ -131,6 +150,12 @@ type globalConfig struct {
 	GnnScriptDir   string `json:"GnnScriptDir"`   // run_epoch_allocation.py 所在目录
 	GnnPython      string `json:"GnnPython"`      // 启动 GNN 脚本的解释器
 	GnnOutDir      string `json:"GnnOutDir"`      // GNN 输入/输出 CSV 读写目录
+
+	AttestationContractAddr  string            `json:"AttestationContractAddr"`  // 已部署的 DCAP attestation 合约地址；可空
+	AttestationContractBin   string            `json:"AttestationContractBin"`   // 合约创建字节码文件（hex 或 forge 产物 JSON）；可空
+	AttestationPCCS          map[string]string `json:"AttestationPCCS"`          // PCCS 栈构造参数地址；可空
+	AttestationRisc0Verifier string            `json:"AttestationRisc0Verifier"` // ZK 路径 Risc0 verifier 地址；可空
+	AttestationRisc0ImageID  string            `json:"AttestationRisc0ImageID"`  // ZK 路径 imageID（32B hex）；可空
 }
 
 func ReadConfigFile() {
@@ -223,6 +248,13 @@ func ReadConfigFile() {
 	if config.GnnOutDir != "" {
 		GnnOutDir = config.GnnOutDir
 	}
+
+	// TEE 远程认证链上验证配置（缺省为空 = 保持 "sim-attest-" 占位路径）
+	AttestationContractAddr = config.AttestationContractAddr
+	AttestationContractBin = config.AttestationContractBin
+	AttestationPCCS = config.AttestationPCCS
+	AttestationRisc0Verifier = config.AttestationRisc0Verifier
+	AttestationRisc0ImageID = config.AttestationRisc0ImageID
 }
 
 // TeeEndPointForShard 返回指定分片应拨的 tee-host 入口：
