@@ -19,3 +19,6 @@ scripts/demo/logs-pool/
 default.log*
 sharding-blockchain/bc-demo
 tee-enclave/tee-enclave
+
+# Claude Code 本地会话产物（计划/记忆/设置），不入库
+.claude/
