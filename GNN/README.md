@@ -26,8 +26,8 @@ block_number,from_address,to_address[,value]
   are transaction counts.
 - If `block_number` is missing, `run_epoch_allocation.py` falls back to the
   row index, i.e. an epoch becomes a chunk of `--epoch_len` transactions.
-- Raw BlockTransaction exports (e.g. `datasets/transactions_first10000.csv`,
-  with columns `blockNumber,...,from,to,...,value`) are detected
+- Raw BlockTransaction exports (e.g. a CSV with columns
+  `blockNumber,...,from,to,...,value`) are detected
   automatically: `blockNumber`/`from`/`to` are mapped onto the standard
   schema, and rows without a `to` address (contract creations) are dropped.
 

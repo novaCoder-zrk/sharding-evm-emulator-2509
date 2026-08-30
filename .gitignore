@@ -5,6 +5,14 @@ GNN/outputs*
 GNN/*.zip
 GNN/baselines/__pycache__/
 GNN/__pycache__
+# gnn-workload-drift 运行产物（链侧 GNN 驱动写入的 gnn_input_epoch*.csv /
+# 读回的 allocation_epoch*.csv，以及训练 outputs_*/）。源码入库，数据集不入库。
+gnn-workload-drift/datasets/
+gnn-workload-drift/outputs*
+gnn-workload-drift/*.zip
+gnn-workload-drift/*.csv
+gnn-workload-drift/baselines/__pycache__/
+gnn-workload-drift/__pycache__/
 # 跨分片 TEE demo 运行产物（源码与资产照常提交，日志/二进制不入库）
 scripts/demo/logs/
 scripts/demo/logs-pool/

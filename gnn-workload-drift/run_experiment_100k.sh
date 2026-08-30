@@ -11,11 +11,10 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 # ----------------------------- configuration --------------------------------
-ZIP_PATH=${ZIP_PATH:-./24250000to24499999_BlockTransaction.zip}
-START_BLOCK=${START_BLOCK:-24250000}
-NUM_BLOCKS=${NUM_BLOCKS:-100000}
-END_BLOCK=$((START_BLOCK + NUM_BLOCKS))
-CSV=${CSV:-datasets/transactions_blocks${START_BLOCK}to$((END_BLOCK - 1)).csv}
+# Input CSV: a transactions file with columns block_number, from_address,
+# to_address [, value]. Provide your own via CSV=/path/to/txs.csv.
+# (No dataset is bundled — bring your own transaction export.)
+CSV=${CSV:-datasets/transactions.csv}
 
 K=${K:-16}                       # number of shards
 EPOCH_BLOCKS=${EPOCH_BLOCKS:-5000}   # blocks per epoch -> 20 epochs
@@ -38,15 +37,14 @@ print("torch", torch.__version__, "| cuda available:", torch.cuda.is_available()
 import torch_geometric, pandas, matplotlib  # noqa: F401
 EOF
 
-# ------------------------------ extraction ----------------------------------
-if [ -s "$CSV" ]; then
-    echo "CSV exists, skipping extraction: $CSV"
-else
-    echo "extracting blocks [$START_BLOCK, $END_BLOCK) -> $CSV"
-    "$PY" extract_blocks_BlockTransaction.py \
-        --zip "$ZIP_PATH" --start_block "$START_BLOCK" \
-        --num_blocks "$NUM_BLOCKS" --out "$CSV"
+# -------------------------------- input -------------------------------------
+if [ ! -s "$CSV" ]; then
+    echo "ERROR: input CSV not found or empty: $CSV" >&2
+    echo "Provide a transactions CSV (columns: block_number, from_address," >&2
+    echo "to_address [, value]) via: CSV=/path/to/txs.csv ./run_experiment_100k.sh" >&2
+    exit 1
 fi
+echo "using input CSV: $CSV"
 
 # -------------------------------- training ----------------------------------
 mkdir -p "$OUT_DIR"

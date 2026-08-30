@@ -25,7 +25,6 @@ Symphony 是一个支持 EVM 智能合约的**分片区块链仿真系统**（�
 | 无状态 EVM 库 | `enclave-evm/` | Go | 改造版 go-ethereum，通过 vsock/TCP 远程拉取状态 + RWSet 记录 |
 | GNN 分区 | `GNN/`、`gnn-workload-drift/` | Python | 图神经网络账户分片，降低跨分片率 |
 | 跨分片 TEE Demo | `scripts/demo/` | Bash/Python/Solidity | 一键自验证的端到端 demo（单 enclave / enclave pool 两版） |
-| 交易数据集 | `Transaction data/` | Python | 原始链上交易数据下载与统计 |
 | vsock 通信示例 | `vsock-rpc-demo/` | Go | vsock RPC 通信示例工程 |
 
 > `sharding-evm` 与 `enclave-evm` 是两份独立的改造版 geth，分别作为主链和 enclave 的 EVM 库（通过各模块 `go.mod` 的 `replace` 引入），一般不单独运行为可执行程序。
@@ -275,7 +274,7 @@ tee-host 是分片与 enclave 之间的桥梁，同时实现 enclave pool 复执
 
 ### 7.2 gnn-workload-drift/ — 100k 区块负载漂移实验
 
-`GNN/` 的自包含复制版，扩展到 **100,000 区块**（24250000–24349999，~34.5M 交易），20 epoch × 5000 块。新增 `--eval_on_train`（每 epoch 在自身训练集评估，移除新账户回退效应）和 `--neg_ratio`。
+`GNN/` 的自包含复制版，扩展到 **100,000 区块**（交易 CSV 自备），20 epoch × 5000 块。新增 `--eval_on_train`（每 epoch 在自身训练集评估，移除新账户回退效应）和 `--neg_ratio`。
 "workload drift"：衡量账户分配随链上负载演化的收敛/漂移——跨分片率持平或上升=未收敛（漂移）；迁移数与账户数同比增长=恒定漂移。`EXPERIMENT_100K.md` 含 RTX-5090-32GB 可行性分析。入口 `./run_experiment_100k.sh`。
 
 ### 7.3 两套分配方案的关系
@@ -322,18 +321,7 @@ GNN 的 `allocation_epoch*.csv` 是**离线研究/基线产物**；demo 的链�
 
 ---
 
-## 9. Transaction data/ — 交易数据集
-
-| 文件 | 功能 |
-|---|---|
-| `download.py` | 交互式下载器（`24250000to24499999` 区块的 Block/BlockTransaction 等 zip） |
-| `stat_BlockTransaction.py` | 流式统计该 zip CSV 的总量（约 32.8 亿交易、~962 万 ETH 手续费） |
-
-这是 GNN/drift 管线的上游数据源（`GNN/` 内的 7.5GB zip 即此）。demo 的 `gen/*` 资产独立由 `gen_demo_assets.py` 生成，与此无关。
-
----
-
-## 10. vsock-rpc-demo — vsock 通信示例
+## 9. vsock-rpc-demo — vsock 通信示例
 
 模块名 `vsock-rpc`，入口 `main/main.go`（cobra `start`）。vsock RPC 通信的示例工程，用于早期验证 vsock 链路。详见 `BUILD_AND_RUN.md` §6。
 
