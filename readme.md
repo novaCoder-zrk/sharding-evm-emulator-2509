@@ -31,6 +31,31 @@ sudo enclave-cli run-enclave --cpu-count 2 --memory 1024 --eif-path enclave.eif
 
 ---
 
+## Quickstart
+
+A one-shot end-to-end demo that launches two shards (2 PBFT nodes each) + two
+enclave pools (1 major + 1 guardian per shard, quorum c=2) + a supervisor, injects
+cross-shard smart-contract calls, and verifies the full TEE execution + re-execution
+voting loop. The scripts build all three components (`tee-enclave`, `tee-host`,
+`sharding-blockchain`) automatically.
+
+The cross-shard `[Demo]` log markers verified by the scripts are emitted by the Go
+code and are already in English, so the Chinese and English scripts produce
+**identical functional results** — the difference is only the progress/echo output.
+
+
+```bash
+# Recommended: enclave pool version (verifies master broadcast -> guardian re-exec -> quorum -> pushback)
+
+bash scripts/demo/run_cross_shard_demo_pool_en.sh     # English progress output
+
+```
+
+On success the script prints 
+`ENCLAVE POOL DEMO ALL CHECKS PASSED` (EN) and exits 0
+
+---
+
 ## Documentation
 
 | Document | Language | Description |
@@ -40,4 +65,4 @@ sudo enclave-cli run-enclave --cpu-count 2 --memory 1024 --eif-path enclave.eif
 | [BUILD_AND_RUN.md](./BUILD_AND_RUN.md) | 中文 | 编译与运行：各模块构建方式 + 端到端联调 |
 | [BUILD_AND_RUN_EN.md](./BUILD_AND_RUN_EN.md) | English | Build & run instructions + end-to-end integration |
 
-> 一键端到端 demo（推荐先跑）：`bash scripts/demo/run_cross_shard_demo.sh`（单 enclave）或 `bash scripts/demo/run_cross_shard_demo_pool.sh`（enclave pool）。详见 `scripts/demo/README.md`。
+> 一键端到端 demo（推荐先跑）：见上方 **Quickstart**。
