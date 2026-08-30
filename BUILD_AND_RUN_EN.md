@@ -188,7 +188,7 @@ sharding:
     - "127.0.0.1:12886"           # shard 0, node0
     - "127.0.0.1:12887"           # shard 1, node0
   partition_file: ""              # empty = Addr2Shard (last 8 hex of addr mod shard_num)
-  verify_merkle: false            # true = Merkle-proof-authenticated cross-shard reads (§IV-B2)
+  verify_merkle: false            # true = Merkle-proof-authenticated cross-shard reads
 
 # Enclave pool topology (omit this section => single-node fallback m=1,c=1 = single-enclave behavior)
 enclave_pools:
@@ -196,7 +196,7 @@ enclave_pools:
   quorum: 2                       # c=2: major + guardian all agree
   timeout_sec: 15
   challenge:
-    enable: false                 # true = enable the four challenges (§IV-C2; also needs chain-side EnableChallenge=1)
+    enable: false                 # true = enable the four challenges (also needs chain-side EnableChallenge=1)
     vote_timeout_sec: 15
     liveness_timeout_sec: 16
     stale_slack_blocks: 8
@@ -344,19 +344,19 @@ bash build_and_copy.sh    # docker build → docker save → scp to remote
 
 ```bash
 bash scripts/demo/run_cross_shard_demo.sh        # single-enclave variant (1 enclave/shard, m=1 fallback)
-bash scripts/demo/run_cross_shard_demo_pool.sh   # enclave-pool variant (§IV-C: 1 major + 1 guardian/shard, c=2)
+bash scripts/demo/run_cross_shard_demo_pool.sh   # enclave-pool variant (1 major + 1 guardian/shard, c=2)
 ```
 
 The script automatically: builds the three components → sets chain-side `TeeRpcEndPoints` → cleans ports/old state → starts `tee-enclave → tee-host → shards → supervisor` in order → injects `gen/txs.json` → polls `[Demo]` log markers to verify the closed loop (8 steps single-enclave, 11 steps pool) → queries final contract state and asserts (Counter_B=122 / Counter_C=206 / Counter_A=0).
 
 ### 7.1 Pool-variant optional switches (env vars, all default off)
 
-| Switch | Paper | What it does |
-|---|---|---|
-| `VERIFY_MERKLE=1` | §IV-B2 | Merkle-proof-authenticated cross-shard reads: shard generates proofs, tee-host carries them, major/guardian verify each item via `trie.VerifyProof` |
-| `REGISTRY=1` | §IV-C1 | Run the enclave registration/staking/Commit-Reveal demo afterward (`demotools/tee_registry`) |
-| `CHALLENGE=1` | §IV-C2 | Set chain-side `EnableChallenge=1` (challenge acceptance switch; also needs tee-host `enclave_pools.challenge.enable: true`) |
-| `OCC_TIMEOUT_DEMO=1` | §IV-B | `OccTimeoutSec=2` to reliably trigger timeout rollback (source-shard force-revert + target-shard force-unlock) |
+| Switch | What it does |
+|---|---|
+| `VERIFY_MERKLE=1` | Merkle-proof-authenticated cross-shard reads: shard generates proofs, tee-host carries them, major/guardian verify each item via `trie.VerifyProof` |
+| `REGISTRY=1` | Run the enclave registration/staking/Commit-Reveal demo afterward (`demotools/tee_registry`) |
+| `CHALLENGE=1` | Set chain-side `EnableChallenge=1` (challenge acceptance switch; also needs tee-host `enclave_pools.challenge.enable: true`) |
+| `OCC_TIMEOUT_DEMO=1` | `OccTimeoutSec=2` to reliably trigger timeout rollback (source-shard force-revert + target-shard force-unlock) |
 
 Example: `VERIFY_MERKLE=1 REGISTRY=1 bash scripts/demo/run_cross_shard_demo_pool.sh`
 

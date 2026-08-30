@@ -1,13 +1,13 @@
 # Symphony — Sharding Blockchain with TEE-Based Cross-Shard Execution
 
-> **定位**：学术验证项目。目标为验证论文设计的核心工作流（跨分片检测 → TEE 执行 → RWSet → OCC 校验），不追求生产级安全。
+> **定位**：学术验证项目。目标为验证核心工作流（跨分片检测 → TEE 执行 → RWSet → OCC 校验），不追求生产级安全。
 > **排除**：Challenge-Response 欺诈证明、质押机制、Merkle 证明、远程认证、签名验证
 
 ## 项目概述
 
 Symphony 是一个支持 EVM 智能合约的**分片区块链仿真系统**。其核心创新在于：当跨分片智能合约调用发生时，将交易发送到 **TEE  enclave** 中执行（使用无状态 EVM），enclave 从各分片按需请求状态，执行完成后生成读写集（RWSet），由各分片通过 **OCC（乐观并发控制）** 进行校验和提交。
 
-项目按论文设计分为五个核心模块：
+项目按职责分为五个核心模块：
 - **sharding-blockchain**：分片区块链仿真器（PBFT 共识）
 - **sharding-evm**：修改版 go-ethereum，可检测跨分片合约调用
 - **tee-host**：TEE 宿主机代理，负责分片与 enclave 之间的消息转发
@@ -681,7 +681,7 @@ enclave-evm 不需要 `LockState`/`UnlockState`/`ReleaseAllTxLocks`——这些�
 13. **性能基准测试** — TPS、跨分片延迟、OCC 冲突率
 14. **配置管理统一** — 将硬编码的端口/CID 统一为配置
 
-### 不纳入当前开发计划（论文中提及但暂不实现）
+### 不纳入当前开发计划（设计中提及但暂不实现）
 
 - Challenge-Response 欺诈证明机制
 - 质押/罚没机制

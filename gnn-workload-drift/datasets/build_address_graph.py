@@ -180,6 +180,26 @@ def _compute_node_features(
     in_deg = df.groupby(to_col).size().reindex(addresses).fillna(0.0).to_numpy()
     total_deg = out_deg + in_deg
 
+    # Partner diversity (multi-participation): per-account number of distinct
+    # counterparties (the other endpoint of each tx the account participates in)
+    # normalized by total transactions it participates in. Distinguishes "100 txs
+    # to one address" (≈0.01) from "100 txs to 100 addresses" (≈1.0), a signal not
+    # captured by degree stats alone.
+    _from = df[from_col].astype(str)
+    _to = df[to_col].astype(str)
+    partner_pairs = pd.concat(
+        [
+            pd.DataFrame({"addr": _from, "partner": _to}),
+            pd.DataFrame({"addr": _to, "partner": _from}),
+        ],
+        ignore_index=True,
+    )
+    partner_pairs = partner_pairs[partner_pairs["addr"].isin(addr_to_idx.keys())]
+    distinct_partners = (
+        partner_pairs.groupby("addr")["partner"].nunique().reindex(addresses).fillna(0.0).to_numpy()
+    )
+    partner_diversity = distinct_partners / np.maximum(total_deg, 1.0)
+
     # Frequency features
     active_blocks = np.bincount(aidx, minlength=num_nodes).astype(float)
     freq_per_block = total_deg / max(num_blocks, 1.0)
@@ -261,6 +281,7 @@ def _compute_node_features(
             amt_std,
             amt_ema,
             recency,
+            partner_diversity,
         ],
         axis=1,
     )

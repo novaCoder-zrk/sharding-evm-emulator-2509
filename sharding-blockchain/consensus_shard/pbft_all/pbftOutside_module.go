@@ -22,9 +22,42 @@ func (rrom *RawRelayOutsideModule) HandleMessageOutsidePBFT(msgType message.Mess
 		rrom.handleRelayWithProof(content)
 	case message.CInject:
 		rrom.handleInjectTx(content)
+	case message.CGnnStats:
+		rrom.handleGnnStats(content)
+	case message.CPartitionMsg:
+		rrom.handlePartitionMsg(content)
 	default:
 	}
 	return true
+}
+
+// handlePartitionMsg 收到 GNN 分配的 address->shard 映射，直接写入 PartitionMap。
+// relay 模式无 CLPA 账户状态转移轮，故立即应用：路由经 Get_PartitionMap 即刻改变。
+func (rrom *RawRelayOutsideModule) handlePartitionMsg(content []byte) {
+	pm := new(message.PartitionModifiedMap)
+	err := json.Unmarshal(content, pm)
+	if err != nil {
+		log.Panic(err)
+	}
+	for addr, sid := range pm.PartitionModified {
+		rrom.pbftNode.CurChain.Update_PartitionMap(addr, sid)
+	}
+	rrom.pbftNode.pl.Plog.Printf("S%dN%d : applied GNN partition map (%d addrs)\n",
+		rrom.pbftNode.ShardID, rrom.pbftNode.NodeID, len(pm.PartitionModified))
+}
+
+// handleGnnStats 由 shard 0 接收非 0 分片回传的 epoch 交易流，聚合进 gnnAggregator。
+func (rrom *RawRelayOutsideModule) handleGnnStats(content []byte) {
+	gm := new(message.GnnStatsMsg)
+	err := json.Unmarshal(content, gm)
+	if err != nil {
+		log.Panic(err)
+	}
+	rrom.pbftNode.gnnMu.Lock()
+	rrom.pbftNode.gnnAggregator = append(rrom.pbftNode.gnnAggregator, gm.Rows...)
+	rrom.pbftNode.gnnMu.Unlock()
+	rrom.pbftNode.pl.Plog.Printf("S%dN%d : received GNN stats from shard %d, epoch %d, rows %d\n",
+		rrom.pbftNode.ShardID, rrom.pbftNode.NodeID, gm.SenderShardID, gm.Epoch, len(gm.Rows))
 }
 
 // receive relay transaction, which is for cross shard txs

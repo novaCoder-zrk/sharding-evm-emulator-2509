@@ -47,9 +47,9 @@ var (
 	DatasetFile    = `./selectedTxs_300K.csv` // The raw BlockTransaction data path
 
 	ReconfigTimeGap = 50 // The time gap between epochs. This variable is only used in CLPA / CLPA_Broker now.
-	EnvFilePath = "./env.json"
-	AllocFilePath =  "./alloc.json"
-	RpcEndPoint = "localhost:17178" // tee-host rpc endpoint, used by rpcmodule.SendBlockTxsToTee to send CSCTxs to tee-host
+	EnvFilePath     = "./env.json"
+	AllocFilePath   = "./alloc.json"
+	RpcEndPoint     = "localhost:17178" // tee-host rpc endpoint, used by rpcmodule.SendBlockTxsToTee to send CSCTxs to tee-host
 
 	// TeeRpcEndPoints 每分片的 tee-host（enclave pool major 节点）入口，下标 = shardID。
 	// 论文设计：每个 shard 对应一个 enclave pool，本分片的 CSCTx 发往本分片 pool 的 major。
@@ -65,6 +65,19 @@ var (
 	// 0 = 关闭（原行为：OCC 无超时处理，卡死即永久卡死）。默认 0。
 	OccTimeoutEnabled = 0
 	OccTimeoutSec     = 30
+
+	// GNN 配置分片闭环开关：1 = 启用每分片交易流采集 + 回传 shard 0 + 0 号启动 GNN
+	// 产出 address->shard 分配并经 CPartitionMsg 回写 PartitionMap 改变路由；
+	// 0 = 关闭（保持 Addr2Shard 路由，零回归）。默认 0。
+	EnableGnnStats = 0
+	// GnnEpochLen 触发一次 GNN 重分配的区块间隔（区块数）。
+	GnnEpochLen = 10000
+	// GnnScriptDir 是 run_epoch_allocation.py 所在目录（shard 0 经 exec 调用）。
+	GnnScriptDir = "../gnn-workload-drift"
+	// GnnPython 是启动 GNN 脚本的解释器。
+	GnnPython = "python3"
+	// GnnOutDir 是 GNN 输入 CSV / allocation_epoch*.csv 的读写目录。
+	GnnOutDir = "../gnn-workload-drift/outputs"
 )
 
 // network layer
@@ -101,7 +114,7 @@ type globalConfig struct {
 	JitterRange int `json:"JitterRange"`
 	Bandwidth   int `json:"Bandwidth"`
 
-	EnvFilePath string `json:"EnvFilePath"` // the path of env.json
+	EnvFilePath   string `json:"EnvFilePath"`   // the path of env.json
 	AllocFilePath string `json:"AllocFilePath"` // the path of alloc.json
 
 	RpcEndPoint string `json:"RpcEndPoint"` // the rpc endpoint of geth
@@ -112,6 +125,12 @@ type globalConfig struct {
 
 	OccTimeoutEnabled int `json:"OccTimeoutEnabled"` // 1 = 启用 OCC 超时回滚；0 = 关闭（原行为）
 	OccTimeoutSec     int `json:"OccTimeoutSec"`     // OCC 超时阈值（秒）；建议 ≥ 数个出块间隔
+
+	EnableGnnStats int    `json:"EnableGnnStats"` // 1 = 启用 GNN 配置分片闭环；0 = 关闭
+	GnnEpochLen    int    `json:"GnnEpochLen"`    // 触发一次 GNN 重分配的区块间隔
+	GnnScriptDir   string `json:"GnnScriptDir"`   // run_epoch_allocation.py 所在目录
+	GnnPython      string `json:"GnnPython"`      // 启动 GNN 脚本的解释器
+	GnnOutDir      string `json:"GnnOutDir"`      // GNN 输入/输出 CSV 读写目录
 }
 
 func ReadConfigFile() {
@@ -183,6 +202,26 @@ func ReadConfigFile() {
 		OccTimeoutSec = config.OccTimeoutSec
 	} else {
 		OccTimeoutSec = 30
+	}
+
+	if config.EnableGnnStats != 0 {
+		EnableGnnStats = 1
+	} else {
+		EnableGnnStats = 0
+	}
+	if config.GnnEpochLen > 0 {
+		GnnEpochLen = config.GnnEpochLen
+	} else {
+		GnnEpochLen = 10000
+	}
+	if config.GnnScriptDir != "" {
+		GnnScriptDir = config.GnnScriptDir
+	}
+	if config.GnnPython != "" {
+		GnnPython = config.GnnPython
+	}
+	if config.GnnOutDir != "" {
+		GnnOutDir = config.GnnOutDir
 	}
 }
 

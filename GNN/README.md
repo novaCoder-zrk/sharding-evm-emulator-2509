@@ -1,9 +1,8 @@
 # GNN-based Account Allocation (Symphony)
 
-Unsupervised GNN account-to-shard allocation from Section IV-D of the
-Symphony paper. Frequently interacting accounts are placed in the same shard
-to reduce the cross-shard transaction ratio while keeping shard workloads
-balanced.
+Unsupervised GNN account-to-shard allocation. Frequently interacting accounts are
+placed in the same shard to reduce the cross-shard transaction ratio while
+keeping shard workloads balanced.
 
 ## Requirements
 
@@ -47,21 +46,21 @@ pd.DataFrame({
 
 ## Model
 
-Two-stage architecture (paper Eq. 1-2): an L-layer `GCNConv` encoder directly
-outputs `Z ∈ R^{N×K}` (K = number of shards); `S = softmax(Z)` is the soft
-allocation matrix. Training minimizes
+Two-stage architecture: an L-layer `GCNConv` encoder directly outputs
+`Z ∈ R^{N×K}` (K = number of shards); `S = softmax(Z)` is the soft allocation
+matrix. Training minimizes
 
 ```
 L = L_rec + α·L_bal + β·L_ent + γ·L_smo + ω·L_mig
 ```
 
-- `L_rec` graph reconstruction from Z (Eq. 3)
-- `L_bal` workload-weighted balance — b_i = #transactions of account i (Eq. 4)
-- `L_ent` entropy of S, crisp assignments (Eq. 5)
-- `L_smo` smoothness of S over edges (Eq. 6)
-- `L_mig` migration penalty vs. previous epoch allocation (Eq. 7)
+- `L_rec` graph reconstruction from Z
+- `L_bal` workload-weighted balance — b_i = #transactions of account i
+- `L_ent` entropy of S, crisp assignments
+- `L_smo` smoothness of S over edges
+- `L_mig` migration penalty vs. previous epoch allocation
 
-Paper defaults (Table I): `lr=3e-4`, 2 GCNConv layers, 64 hidden units,
+Defaults: `lr=3e-4`, 2 GCNConv layers, 64 hidden units,
 `α=0.5, β=0.2, γ=0.1, ω=0.1`. Note: with `lr=3e-4` the soft assignment needs
 several hundred training epochs to become crisp; raise `--epochs` (e.g. 1000)
 or `--lr` if allocations look fuzzy (entropy ≈ ln K in the logs).
@@ -86,7 +85,7 @@ python ./baselines/unsup_cluster.py --graph_pt datasets/processed/address_graph.
    comparison. `--prev_assign/--prev_mask` accept a previous epoch's soft
    allocation to enable the migration loss.
 
-3. Epoch-based pipeline (paper Section III-C): for each epoch t, retrain on
+3. Epoch-based pipeline: for each epoch t, retrain on
    all transactions of epochs < t, apply the migration penalty against epoch
    t-1, then evaluate on epoch t (cross-shard ratio, workload variance,
    #migrated accounts, #new accounts). New accounts fall back to the
@@ -104,8 +103,8 @@ python run_epoch_allocation.py --input_csv txs_std.csv --k 16 --epoch_len 10000
    per-epoch metric trends (cross-shard ratio, workload variance,
    migrations, per-shard loads) as PNGs for workload-drift analysis.
 
-4. Baselines and evaluation (cross-shard ratio + workload variance, paper
-   Fig. 6): strategies `random`, `kmeans`, `metis` (needs pymetis),
+4. Baselines and evaluation (cross-shard ratio + workload variance):
+   strategies `random`, `kmeans`, `metis` (needs pymetis),
    `scheduler` (least-loaded shard for new accounts), `labels_csv` (evaluate a
    saved allocation, e.g. `outputs/allocation_epoch9.csv`).
 

@@ -31,9 +31,25 @@ func (crom *CLPARelayOutsideModule) HandleMessageOutsidePBFT(msgType message.Mes
 		crom.handleAccountStateAndTxMsg(content)
 	case message.CPartitionReady:
 		crom.handlePartitionReady(content)
+	case message.CGnnStats:
+		crom.handleGnnStats(content)
 	default:
 	}
 	return true
+}
+
+// handleGnnStats 由 shard 0 接收非 0 分片回传的 epoch 交易流，聚合进 gnnAggregator。
+func (crom *CLPARelayOutsideModule) handleGnnStats(content []byte) {
+	gm := new(message.GnnStatsMsg)
+	err := json.Unmarshal(content, gm)
+	if err != nil {
+		log.Panic(err)
+	}
+	crom.pbftNode.gnnMu.Lock()
+	crom.pbftNode.gnnAggregator = append(crom.pbftNode.gnnAggregator, gm.Rows...)
+	crom.pbftNode.gnnMu.Unlock()
+	crom.pbftNode.pl.Plog.Printf("S%dN%d : received GNN stats from shard %d, epoch %d, rows %d\n",
+		crom.pbftNode.ShardID, crom.pbftNode.NodeID, gm.SenderShardID, gm.Epoch, len(gm.Rows))
 }
 
 // receive relay transaction, which is for cross shard txs

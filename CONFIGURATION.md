@@ -77,8 +77,18 @@
 | `RpcEndPoint` | `localhost:17178` | **tee-host 的 RPC 地址**（链侧出站目标）。仓库默认 `121.89.95.133:17178`（远端），**本地联调须改 `127.0.0.1:17178`** |
 | `Delay` / `JitterRange` / `Bandwidth` | `-1` / `-1` / - | 网络层延迟/抖动/带宽限制（`-1` 表示不限） |
 | `ExpDataRootDir` | `expTest` | 实验数据输出根目录 |
+| `EnableChallenge` | `0` | `1` = 链侧受理 challenge 检测提交（另需 tee-host `enclave_pools.challenge.enable: true`）；`0` = 关闭。与 `OccTimeoutEnabled` 同为 0/1 开关 |
+| `OccTimeoutEnabled` | `0` | `1` = 启用 OCC 超时回滚（卡死 RWSetTx 强制 `reverted` + 强制解锁）；`0` = 关闭 |
+| `OccTimeoutSec` | `30` | OCC 超时阈值（秒），应 ≥ 数个出块间隔，否则误杀在途事务 |
+| `EnableGnnStats` | `0` | **GNN 配置分片开关**。`1` = 分片 0 收集每分片交易流 → 拉起 GNN（`run_epoch_allocation.py`）重算账户→分片分配 → 写回链路由；`0` = 保持 `Addr2Shard` 路由，零回归 |
+| `GnnEpochLen` | `10000` | 触发一次 GNN 重新分配的区块间隔（每过 `GnnEpochLen` 个块重算一次） |
+| `GnnScriptDir` | `../gnn-workload-drift` | `run_epoch_allocation.py` 所在目录 |
+| `GnnPython` | `python3` | 拉起 GNN 脚本的解释器 |
+| `GnnOutDir` | `../gnn-workload-drift/outputs` | GNN 输入/输出 CSV 的读写目录（分配方案读回链路由） |
 
 > 注意：`paramsConfig.json` 里**没有**“链侧自身监听 tee-host 请求的端口”字段。`RpcEndPoint` 是出站目标（指向 tee-host），不是链侧监听口。链侧监听口见 §3.1 末尾的硬编码提示与 §8。
+>
+> GNN 开关说明：`EnableGnnStats` 与 `EnableChallenge`/`OccTimeoutEnabled` 一样是 0/1 开关，默认关（`0`）。关闭时链路由保持确定性 `Addr2Shard`（地址末 8 hex mod shard_num），不引入 GNN；开启后由分片 0 在每 `GnnEpochLen` 个块触发一次离线 GNN 重算，把新的账户→分片映射写回链路由以降低跨分片率。`GnnScriptDir`/`GnnPython`/`GnnOutDir` 仅在 `EnableGnnStats=1` 时生效。
 
 ### 2.2 `ipTable.json`
 
@@ -369,6 +379,7 @@ tee-host 仍用 `-c` 指定配置文件（每节点一份，`self` 不同）。
 | 用显式 addr->分片映射 | tee-host `sharding.partition_file` 指向一个 `{addr: shardID}` JSON |
 | 改出块间隔/注入速度/数据集 | `paramsConfig.json`（`Block_Interval` / `InjectSpeed` / `DatasetFile` 等） |
 | 换合约 / 创世账户 | `alloc.json`（路径由 `paramsConfig.json: AllocFilePath` 指定） |
-| 启 enclave pool（复执+投票） | tee-host `enclave_pools`（`self` 定角色、`pools` 定拓扑、`quorum` 定 c）；每节点一份配置；详见 §9 |
+| 启 enclave pool（复执+投票） | tee-host `enclave_pools`（`self` 定角色、`pools` 定拓扑、`quorum` 定 c）；每节点一份配置；详见第 9 节 |
 | 改 pool 法定人数 / 超时 | tee-host `enclave_pools.quorum` / `enclave_pools.timeout_sec` |
 | 改 pool 内 RPC 端口 | tee-host `enclave_pools.pools[i][j].pool_rpc`（master 收 Vote、slave 收 ReplicateExec） |
+| 启 GNN 配置分片 | `paramsConfig.json`：`EnableGnnStats=1`（默认关）；按需调 `GnnEpochLen` / `GnnScriptDir` / `GnnPython` / `GnnOutDir`。开启后分片 0 每 `GnnEpochLen` 块触发 `run_epoch_allocation.py` 重算账户→分片映射并写回链路由；关闭则保持 `Addr2Shard` |

@@ -1,7 +1,7 @@
 # Enclave Pool 执行逻辑与数据流
 
 > 本文描述**已实现**的 enclave pool（master-slave 复执 + 投票）的执行逻辑，重点说明数据流的先后顺序与依赖关系。
-> 设计依据见 [`ENCLAVE_POOL_DESIGN.md`](./ENCLAVE_POOL_DESIGN.md)；配置说明见 [`CONFIGURATION.md`](./CONFIGURATION.md) §9。
+> 设计依据见 [`ENCLAVE_POOL_DESIGN.md`](./ENCLAVE_POOL_DESIGN.md)；配置说明见 [`CONFIGURATION.md`](./CONFIGURATION.md) 第 9 节。
 
 ---
 
@@ -212,6 +212,6 @@ tx2 读到 tx1 的写时，走的是 enclave 自身持久 StateDB 的 dirty stor
 
 ### 9.7 缺失 key 的后果（设计内）
 
-若 slave 请求的 key 不在 ReadContext（master 没冷读到、或 ReadContext 传输丢失）-> 返回空值 -> slave 执行路径可能与 master 分歧 -> `H_s != H_m` -> master 把这张票计为分歧，不计入 c。这正是设计 §5.7 的"缺失 key = 分歧"语义，不是错误而是被投票机制吸收。
+若 slave 请求的 key 不在 ReadContext（master 没冷读到、或 ReadContext 传输丢失）-> 返回空值 -> slave 执行路径可能与 master 分歧 -> `H_s != H_m` -> master 把这张票计为分歧，不计入 c。这正是设计中的"缺失 key = 分歧"语义，不是错误而是被投票机制吸收。
 
 > 一句话：slave 请求 state 时，请求经 `enclave -> slave host enclave_server(5006) -> enclave_handler(serve 分支) -> ReadContext` 直接应答，**不转发分片**；命中返回 master 捕获的初始冷读值，缺失返回空值（可能导致投票分歧）。

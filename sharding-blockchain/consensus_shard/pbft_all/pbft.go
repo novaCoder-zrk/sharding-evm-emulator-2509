@@ -80,6 +80,14 @@ type PbftConsensusNode struct {
 
 	// to handle the message outside of pbft
 	ohm OpInterShards
+
+	// GNN 配置分片闭环：每分片采集本 epoch 交易流；shard 0 聚合全部分片后喂 GNN。
+	// 仅 EnableGnnStats!=0 时使用，默认采集为主节点（NodeID==0）避免副本重复。
+	gnnTxBuffer   []message.GnnTxRow // 本分片本 epoch 采集的交易流
+	gnnAggregator []message.GnnTxRow // shard 0 聚合的全部分片交易流（仅 shard 0）
+	gnnEpoch      uint64             // 当前 GNN epoch 计数
+	gnnMu         sync.Mutex         // 保护 gnnTxBuffer/gnnAggregator/gnnEpoch
+	gnnRunning    atomic.Bool        // 防止多个 gnnDriver 并发跑（训练慢，跨 epoch 重入跳过）
 }
 
 // generate a pbft consensus for a node

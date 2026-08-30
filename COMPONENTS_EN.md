@@ -10,23 +10,23 @@
 
 Symphony is a **sharded blockchain emulation system** supporting EVM smart contracts (an academic-validation project). Core innovation: when a cross-shard smart-contract call occurs, the transaction is sent to a **TEE enclave** for execution by a stateless EVM; the enclave pulls state from shards on demand, then produces a read-write set (RWSet) that each shard validates and commits via **OCC (Optimistic Concurrency Control)**.
 
-The project maps to four paper layers: **Shard-chain layer (§IV-A)**, **TEE execution layer (§IV-B)**, **Enclave pool & governance layer (§IV-C)**, **GNN partitioning layer (§IV-D)**.
+The project is organized into four responsibility layers: **Shard-chain layer**, **TEE execution layer**, **Enclave pool & governance layer**, **GNN partitioning layer**.
 
 ---
 
 ## 1. Component Overview
 
-| Component | Directory | Language | Paper | One-line responsibility |
-|---|---|---|---|---|
-| Sharded blockchain emulator | `sharding-blockchain/` | Go | §IV-A | PBFT-consensus shard chain + cross-shard detection + OCC validation/commit + Merkle proof + registry/adjudication |
-| Main-chain EVM library | `sharding-evm/` | Go | §IV-B | Modified go-ethereum; detects cross-shard calls in the CALL opcode |
-| TEE communication proxy | `tee-host/` | Go | §IV-B | Shard ↔ enclave message forwarding + enclave pool re-execution voting + challenge detection |
-| In-enclave execution engine | `tee-enclave/` | Go | §IV-B | Receives txs in the enclave, runs stateless EVM, signs, returns RWSetTx |
-| Stateless EVM library | `enclave-evm/` | Go | §IV-B | Modified go-ethereum; pulls state remotely via vsock/TCP + records RWSet |
-| GNN partitioning | `GNN/`, `gnn-workload-drift/` | Python | §IV-D | Graph neural network account partitioning to lower cross-shard ratio |
-| Cross-shard TEE demo | `scripts/demo/` | Bash/Python/Solidity | Full flow | One-shot self-verifying end-to-end demo (single-enclave / enclave-pool variants) |
-| Transaction dataset | `Transaction data/` | Python | §IV-D | Raw on-chain transaction download & statistics |
-| vsock RPC example | `vsock-rpc-demo/` | Go | — | vsock RPC example project |
+| Component | Directory | Language | One-line responsibility |
+|---|---|---|---|
+| Sharded blockchain emulator | `sharding-blockchain/` | Go | PBFT-consensus shard chain + cross-shard detection + OCC validation/commit + Merkle proof + registry/adjudication |
+| Main-chain EVM library | `sharding-evm/` | Go | Modified go-ethereum; detects cross-shard calls in the CALL opcode |
+| TEE communication proxy | `tee-host/` | Go | Shard ↔ enclave message forwarding + enclave pool re-execution voting + challenge detection |
+| In-enclave execution engine | `tee-enclave/` | Go | Receives txs in the enclave, runs stateless EVM, signs, returns RWSetTx |
+| Stateless EVM library | `enclave-evm/` | Go | Modified go-ethereum; pulls state remotely via vsock/TCP + records RWSet |
+| GNN partitioning | `GNN/`, `gnn-workload-drift/` | Python | Graph neural network account partitioning to lower cross-shard ratio |
+| Cross-shard TEE demo | `scripts/demo/` | Bash/Python/Solidity | One-shot self-verifying end-to-end demo (single-enclave / enclave-pool variants) |
+| Transaction dataset | `Transaction data/` | Python | Raw on-chain transaction download & statistics |
+| vsock RPC example | `vsock-rpc-demo/` | Go | vsock RPC example project |
 
 > `sharding-evm` and `enclave-evm` are two independent modified copies of go-ethereum, used as EVM libraries for the main chain and the enclave respectively (imported via each module's `go.mod` `replace`); they are generally not run as standalone executables.
 
@@ -35,9 +35,8 @@ The project maps to four paper layers: **Shard-chain layer (§IV-A)**, **TEE exe
 ## 2. sharding-blockchain — Sharded Blockchain Emulator
 
 **Entry**: `sharding-blockchain/main.go` (module name `blockEmulator`, parses args via `spf13/pflag`)
-**Paper**: §IV-A
 
-This is the system backbone. It implements the PBFT-consensus shard chain, executes transactions in a local EVM and detects cross-shard calls, forwards cross-shard transactions to the TEE, then runs the OCC three-phase state machine over the RWSetTx the TEE returns. It also hosts the chain-side governance of §IV-C: Merkle proofs, enclave registration/staking, the four Challenge adjudications, and OCC timeout rollback.
+This is the system backbone. It implements the PBFT-consensus shard chain, executes transactions in a local EVM and detects cross-shard calls, forwards cross-shard transactions to the TEE, then runs the OCC three-phase state machine over the RWSetTx the TEE returns. It also hosts the chain-side governance: Merkle proofs, enclave registration/staking, the four Challenge adjudications, and OCC timeout rollback.
 
 ### 2.1 build/ — Node build & startup
 
@@ -84,7 +83,7 @@ OCC state-machine fields: `RelayedRW` (first relay to lock) → `Locked` (locked
 | `messageHandle.go` | TCP message receive loop |
 
 `HandleinCommit()` classifies txs into `relay1Txs` (outgoing), `relay2Txs` (incoming), `interShardTxs` (intra-shard), `teeTxs` (TEE-bound).
-`enforceOccTimeout()` (§IV-B) is invoked by the primary each block, before this round's relay (see §2.11).
+`enforceOccTimeout()` is invoked by the primary each block, before this round's relay (see §2.11).
 
 ### 2.5 RPC services (shard-facing)
 
@@ -97,7 +96,7 @@ OCC state-machine fields: `RelayedRW` (first relay to lock) → `Locked` (locked
 
 ### 2.6 tee_registry/ — Enclave registration, staking, Commit-Reveal, Challenge adjudication
 
-**Paper**: §IV-C1 (registration/staking) + §IV-C2 (chain-side adjudication of the four Challenges)
+Registration, staking, Commit-Reveal and the chain-side adjudication of the four Challenges are all implemented here.
 
 | File | Function |
 |---|---|
@@ -139,7 +138,7 @@ The four Challenges (detected in `tee-host/module/challenge`, adjudicated here):
 
 ## 3. sharding-evm — Main-chain EVM library (cross-shard detection)
 
-**Paper**: §IV-B. Modified go-ethereum, imported as the EVM library of `sharding-blockchain` (via `replace`); not run standalone.
+Modified go-ethereum, imported as the EVM library of `sharding-blockchain` (via `replace`); not run standalone.
 
 Key changes:
 
@@ -158,9 +157,8 @@ Key changes:
 ## 4. tee-host — TEE Communication Proxy
 
 **Entry**: `tee-host/main/main.go` (cobra `start`)
-**Paper**: §IV-B (forwarding) + §IV-C (pool re-execution voting + challenge detection)
 
-tee-host bridges shards and the enclave, and implements the §IV-C enclave-pool re-execution voting and challenge detection. One tee-host process = one pool node (master/slave role set by config `enclave_pools.self`). On startup it brings up two gRPC servers: `chain_server` (TCP, receives shard `SendTxs`) and `enclave_server` (TCP/vsock, lets the enclave call back for state).
+tee-host bridges shards and the enclave, and implements the enclave-pool re-execution voting and challenge detection. One tee-host process = one pool node (master/slave role set by config `enclave_pools.self`). On startup it brings up two gRPC servers: `chain_server` (TCP, receives shard `SendTxs`) and `enclave_server` (TCP/vsock, lets the enclave call back for state).
 
 ### 4.1 Module structure
 
@@ -178,7 +176,7 @@ tee-host bridges shards and the enclave, and implements the §IV-C enclave-pool 
 | `module/conf/` | Config parsing |
 | `module/tx_consumer/` | **Legacy/disabled**: old consumer loop (superseded by the pool path) |
 
-### 4.2 enclave_pool/ — Enclave pool re-execution voting (§IV-C)
+### 4.2 enclave_pool/ — Enclave pool re-execution voting
 
 **Architecture**: master-slave re-execution voting (not a parallel-throughput pool). The master executes a block and captures its ReadContext (cold reads), broadcasts `ReplicateExec` to slaves, slaves re-execute from the ReadContext and vote, and once quorum `c` is reached the master pushes the RWSetTx back to the source shard. Single-node fallback (m=1, c=1) = single-enclave behavior.
 
@@ -194,7 +192,7 @@ tee-host bridges shards and the enclave, and implements the §IV-C enclave-pool 
 
 Package-level entry `enclave_pool.Submit(task)` is called by chain_server (returns false on a slave process).
 
-### 4.3 challenge/ — Four Challenge detection points (§IV-C2)
+### 4.3 challenge/ — Four Challenge detection points
 
 | Detection function | Trigger |
 |---|---|
@@ -225,7 +223,6 @@ All fire-and-forget, submitted to the source shard's `ChallengeApi`. Gated by `c
 ## 5. tee-enclave — In-Enclave Execution Engine
 
 **Entry**: `tee-enclave/main.go` (module name `tee-enclave`)
-**Paper**: §IV-B
 
 Runs in the TEE (target: Alibaba Cloud Nitro Enclave). On startup it generates an Ed25519 keypair and listens on 50051 (TCP/vsock per `config.yml` `mode`). It receives `PutTx` from tee-host, executes with `enclave-evm`, and returns a signed `RWSetTx`.
 
@@ -244,7 +241,7 @@ Execution flow: decode → stateless EVM → on a missing state, `enclave-evm`'s
 
 ## 6. enclave-evm — Stateless EVM library
 
-**Paper**: §IV-B. Modified go-ethereum, imported as the EVM library of `tee-enclave` (via `replace`); not run standalone. Key differences from sharding-evm:
+Modified go-ethereum, imported as the EVM library of `tee-enclave` (via `replace`); not run standalone. Key differences from sharding-evm:
 
 | Change | Description |
 |---|---|
@@ -260,7 +257,7 @@ Execution flow: decode → stateless EVM → on a missing state, `enclave-evm`'s
 
 ## 7. GNN — Graph Neural Network Partitioning
 
-**Paper**: §IV-D. Two independent Python implementations that output account→shard allocations (offline research artifacts, not wired into the demo's runtime routing).
+Two independent Python implementations that output account→shard allocations (offline research artifacts, not wired into the demo's runtime routing).
 
 ### 7.1 GNN/ — Unsupervised GNN account allocation
 
@@ -289,10 +286,10 @@ The GNN `allocation_epoch*.csv` is an **offline research/baseline artifact**; th
 
 ## 8. scripts/demo/ — Cross-Shard TEE Demo
 
-**Paper**: full closed loop. A one-shot, self-verifying end-to-end demo in two variants:
+A one-shot, self-verifying end-to-end demo in two variants:
 
 - `run_cross_shard_demo.sh` — single-enclave variant (1 enclave per shard, m=1 fallback)
-- `run_cross_shard_demo_pool.sh` — enclave-pool variant (§IV-C: 1 major + 1 guardian per shard, c=2)
+- `run_cross_shard_demo_pool.sh` — enclave-pool variant (1 major + 1 guardian per shard, c=2)
 
 ### 8.1 Assets
 
@@ -314,12 +311,12 @@ The script auto-builds the three components → sets `TeeRpcEndPoints` → clean
 
 ### 8.3 Pool-variant optional switches (env vars, all default off)
 
-| Switch | Paper | What it does |
-|---|---|---|
-| `VERIFY_MERKLE=1` | §IV-B2 | Merkle-proof-authenticated cross-shard reads: shard generates proofs, tee-host carries them, major/guardian verify each item |
-| `REGISTRY=1` | §IV-C1 | Run the enclave registration/staking/Commit-Reveal demo afterward |
-| `CHALLENGE=1` | §IV-C2 | Set chain-side `EnableChallenge=1` (challenge acceptance switch) |
-| `OCC_TIMEOUT_DEMO=1` | §IV-B | `OccTimeoutSec=2` to reliably trigger timeout rollback (source-shard force-revert + target-shard force-unlock) |
+| Switch | What it does |
+|---|---|
+| `VERIFY_MERKLE=1` | Merkle-proof-authenticated cross-shard reads: shard generates proofs, tee-host carries them, major/guardian verify each item |
+| `REGISTRY=1` | Run the enclave registration/staking/Commit-Reveal demo afterward |
+| `CHALLENGE=1` | Set chain-side `EnableChallenge=1` (challenge acceptance switch) |
+| `OCC_TIMEOUT_DEMO=1` | `OccTimeoutSec=2` to reliably trigger timeout rollback (source-shard force-revert + target-shard force-unlock) |
 
 Example: `VERIFY_MERKLE=1 REGISTRY=1 bash scripts/demo/run_cross_shard_demo_pool.sh`
 
@@ -375,13 +372,13 @@ Module name `vsock-rpc`, entry `main/main.go` (cobra `start`). A vsock-RPC examp
 | `32217+` | TCP | PBFT nodes | Inter-node consensus (demo 2 shards: 32217/32227, 32317/32327) |
 | `38800` | TCP | supervisor | Monitor node |
 
-## Appendix C: Merkle proof essentials (§IV-B2)
+## Appendix C: Merkle proof essentials
 
 - **Commit-before-Prove**: `chain/stateproof.go` `proveSnapshot()` calls `Statedb.Commit(height,true,false)` then reopens `state.New(root,db)` before opening any trie to prove (error string `"commit before prove: %w"`). `IntermediateRoot` alone is insufficient — its nodes stay in the original trie's working set, unresolvable by a fresh trie.
 - **Proof responses carry the Account**: `GetCodeWithProof`/`GetAccountWithProof` responses embed `Account` (Nonce/Balance/StorageRoot/CodeHash); `GetStateWithProof` carries `StorageRootHex`+`StateRootHex` as anchor. The enclave verifies code via `keccak(code)==code_hash` (code isn't stored in the trie).
 - **Switch**: default off. tee-host config `sharding.verify_merkle=true` gates whether `ChainProofRpc` is called; once registered the chain always serves it.
 
-## Appendix D: OCC timeout-rollback essentials (§IV-B)
+## Appendix D: OCC timeout-rollback essentials
 
 - **Config**: `OccTimeoutEnabled` (default 0, off) / `OccTimeoutSec` (default 30) in `paramsConfig.json`.
 - **Primitives** (`core/txpool.go`): `MarkOccPending/MarkOccLocked/ClearOcc` record timestamps; `ExpiredPending/ExpiredLockedHeld` return over-time txHashes; `ForceRevert` forces `reverted` (**monotone** — a late lock reply can't flip a terminal state).

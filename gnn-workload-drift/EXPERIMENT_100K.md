@@ -1,6 +1,6 @@
 # 100k-Block Workload-Drift Experiment (one-click)
 
-Epoch-based GNN account allocation (Symphony IV-D) over **100,000 blocks**
+Epoch-based GNN account allocation over **100,000 blocks**
 (24250000–24349999, ~34.5M transactions), with **5000 blocks per epoch →
 20 epochs**. Unlike the default pipeline, each epoch **trains on epochs ≤ t
 and is evaluated on the same training set** (`--eval_on_train`), so all 20
@@ -74,7 +74,7 @@ Measured on the first 87 blocks (30000 txs) of this dataset:
 - unique directed address pairs ≈ 0.7× txs → estimated **30–50M edges**
   after `to_undirected`
 
-GPU memory model per training round (float32, F=15 features, hidden=64,
+GPU memory model per training round (float32, F=16 features, hidden=64,
 K=16): node-side activations ≈ 1.1–1.3 KB/account (x, GCN activations
 saved for backward, softmax, migration term), edge-side ≈ 40 B/directed
 edge (`edge_index` int64, norm weights, BCE scores).
@@ -90,7 +90,7 @@ edge (`edge_index` int64, norm weights, BCE scores).
 about 1–2 hours.** The cap keeps the most active accounts; in this
 heavy-tailed workload they cover the large majority of transactions
 (uncapped accounts fall back to the least-loaded shard at evaluation, same
-as the paper's scheduler). The uncapped full graph (~15–20M nodes) sits at
+as the scheduler). The uncapped full graph (~15–20M nodes) sits at
 the edge of 32GB — it may fit but can OOM from allocator fragmentation; if
 you need it, prefer `HIDDEN=32 NEG_RATIO=0.05` and watch the first epochs.
 

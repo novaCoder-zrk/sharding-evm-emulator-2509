@@ -10,23 +10,23 @@
 
 Symphony 是一个支持 EVM 智能合约的**分片区块链仿真系统**（学术验证项目）。核心创新：当跨分片智能合约调用发生时，将交易发送到 **TEE enclave** 中用无状态 EVM 执行，enclave 从各分片按需拉取状态，执行完成后生成读写集（RWSet），由各分片通过 **OCC（乐观并发控制）** 校验并提交。
 
-项目分论文四层结构：**分片链层（§IV-A）**、**TEE 执行层（§IV-B）**、**Enclave 池与治理层（§IV-C）**、**GNN 分区层（§IV-D）**。
+项目按职责分为四层结构：**分片链层**、**TEE 执行层**、**Enclave 池与治理层**、**GNN 分区层**。
 
 ---
 
 ## 1. 组件总览
 
-| 组件 | 目录 | 语言 | 论文 | 一句话职责 |
-|---|---|---|---|---|
-| 分片区块链仿真器 | `sharding-blockchain/` | Go | §IV-A | PBFT 共识分片链 + 跨分片检测 + OCC 校验提交 + Merkle 证明 + 注册/裁决 |
-| 主链 EVM 库 | `sharding-evm/` | Go | §IV-B | 改造版 go-ethereum，在 CALL 操作码中检测跨分片调用 |
-| TEE 通信代理 | `tee-host/` | Go | §IV-B | 分片 ↔ enclave 消息转发 + enclave pool 复执投票 + challenge 检测 |
-| TEE 内执行引擎 | `tee-enclave/` | Go | §IV-B | enclave 内接收交易、无状态 EVM 执行、签名、返回 RWSetTx |
-| 无状态 EVM 库 | `enclave-evm/` | Go | §IV-B | 改造版 go-ethereum，通过 vsock/TCP 远程拉取状态 + RWSet 记录 |
-| GNN 分区 | `GNN/`、`gnn-workload-drift/` | Python | §IV-D | 图神经网络账户分片，降低跨分片率 |
-| 跨分片 TEE Demo | `scripts/demo/` | Bash/Python/Solidity | 全流程 | 一键自验证的端到端 demo（单 enclave / enclave pool 两版） |
-| 交易数据集 | `Transaction data/` | Python | §IV-D | 原始链上交易数据下载与统计 |
-| vsock 通信示例 | `vsock-rpc-demo/` | Go | — | vsock RPC 通信示例工程 |
+| 组件 | 目录 | 语言 | 一句话职责 |
+|---|---|---|---|
+| 分片区块链仿真器 | `sharding-blockchain/` | Go | PBFT 共识分片链 + 跨分片检测 + OCC 校验提交 + Merkle 证明 + 注册/裁决 |
+| 主链 EVM 库 | `sharding-evm/` | Go | 改造版 go-ethereum，在 CALL 操作码中检测跨分片调用 |
+| TEE 通信代理 | `tee-host/` | Go | 分片 ↔ enclave 消息转发 + enclave pool 复执投票 + challenge 检测 |
+| TEE 内执行引擎 | `tee-enclave/` | Go | enclave 内接收交易、无状态 EVM 执行、签名、返回 RWSetTx |
+| 无状态 EVM 库 | `enclave-evm/` | Go | 改造版 go-ethereum，通过 vsock/TCP 远程拉取状态 + RWSet 记录 |
+| GNN 分区 | `GNN/`、`gnn-workload-drift/` | Python | 图神经网络账户分片，降低跨分片率 |
+| 跨分片 TEE Demo | `scripts/demo/` | Bash/Python/Solidity | 一键自验证的端到端 demo（单 enclave / enclave pool 两版） |
+| 交易数据集 | `Transaction data/` | Python | 原始链上交易数据下载与统计 |
+| vsock 通信示例 | `vsock-rpc-demo/` | Go | vsock RPC 通信示例工程 |
 
 > `sharding-evm` 与 `enclave-evm` 是两份独立的改造版 geth，分别作为主链和 enclave 的 EVM 库（通过各模块 `go.mod` 的 `replace` 引入），一般不单独运行为可执行程序。
 
@@ -35,9 +35,8 @@ Symphony 是一个支持 EVM 智能合约的**分片区块链仿真系统**（�
 ## 2. sharding-blockchain — 分片区块链仿真器
 
 **入口**：`sharding-blockchain/main.go`（模块名 `blockEmulator`，用 `spf13/pflag` 解析参数）
-**论文**：§IV-A
 
-这是整个系统的主干。它实现 PBFT 共识的分片链，在本地 EVM 中执行交易并检测跨分片调用，把跨分片交易转发给 TEE，再对 TEE 返回的 RWSetTx 跑 OCC 三阶段状态机。它同时承载论文 §IV-C 的链侧治理：Merkle 证明、enclave 注册/质押、四种 Challenge 裁决、OCC 超时回滚。
+这是整个系统的主干。它实现 PBFT 共识的分片链，在本地 EVM 中执行交易并检测跨分片调用，把跨分片交易转发给 TEE，再对 TEE 返回的 RWSetTx 跑 OCC 三阶段状态机。它同时承载链侧治理：Merkle 证明、enclave 注册/质押、四种 Challenge 裁决、OCC 超时回滚。
 
 ### 2.1 build/ — 节点构建与启动
 
@@ -84,7 +83,7 @@ OCC 状态机字段：`RelayedRW`（是否首次中继加锁）→ `Locked`（�
 | `messageHandle.go` | TCP 消息接收循环 |
 
 `HandleinCommit()` 把交易分为：`relay1Txs`（outgoing）、`relay2Txs`（incoming）、`interShardTxs`（片内）、`teeTxs`（需 TEE 执行）。
-`enforceOccTimeout()`（论文 §IV-B）每出块由主节点在当轮中继前检查超时事务（详见 §2.11）。
+`enforceOccTimeout()` 每出块由主节点在当轮中继前检查超时事务（详见 §2.11）。
 
 ### 2.5 RPC 服务（分片对外接口）
 
@@ -97,7 +96,7 @@ OCC 状态机字段：`RelayedRW`（是否首次中继加锁）→ `Locked`（�
 
 ### 2.6 tee_registry/ — Enclave 注册、质押、Commit-Reveal、Challenge 裁决
 
-**论文**：§IV-C1（注册质押）+ §IV-C2（四种 Challenge 链侧裁决）
+注册、质押、Commit-Reveal 与四种 Challenge 的链侧裁决均在此实现。
 
 | 文件 | 功能 |
 |---|---|
@@ -139,7 +138,7 @@ OCC 状态机字段：`RelayedRW`（是否首次中继加锁）→ `Locked`（�
 
 ## 3. sharding-evm — 主链 EVM 库（支持跨分片检测）
 
-**论文**：§IV-B。基于 go-ethereum 修改，作为 `sharding-blockchain` 的 EVM 库（replace 引入），不单独运行。
+基于 go-ethereum 修改，作为 `sharding-blockchain` 的 EVM 库（replace 引入），不单独运行。
 
 关键改动：
 
@@ -158,9 +157,8 @@ OCC 状态机字段：`RelayedRW`（是否首次中继加锁）→ `Locked`（�
 ## 4. tee-host — TEE 通信代理
 
 **入口**：`tee-host/main/main.go`（cobra 命令 `start`）
-**论文**：§IV-B（转发）+ §IV-C（pool 复执投票 + challenge 检测）
 
-tee-host 是分片与 enclave 之间的桥梁，同时实现论文 §IV-C 的 enclave pool 复执投票和 challenge 检测。一个 tee-host 进程 = pool 内一个节点（master/slave 由配置 `enclave_pools.self` 决定）。启动时拉起两个 gRPC server：`chain_server`（TCP，接收分片 `SendTxs`）和 `enclave_server`（TCP/vsock，供 enclave 回连查状态）。
+tee-host 是分片与 enclave 之间的桥梁，同时实现 enclave pool 复执投票和 challenge 检测。一个 tee-host 进程 = pool 内一个节点（master/slave 由配置 `enclave_pools.self` 决定）。启动时拉起两个 gRPC server：`chain_server`（TCP，接收分片 `SendTxs`）和 `enclave_server`（TCP/vsock，供 enclave 回连查状态）。
 
 ### 4.1 模块结构
 
@@ -178,7 +176,7 @@ tee-host 是分片与 enclave 之间的桥梁，同时实现论文 §IV-C 的 en
 | `module/conf/` | 配置解析 |
 | `module/tx_consumer/` | **遗留/未启用**：旧 consumer 循环（已被 pool 路径取代） |
 
-### 4.2 enclave_pool/ — Enclave pool 复执投票（§IV-C）
+### 4.2 enclave_pool/ — Enclave pool 复执投票
 
 **架构**：master-slave 复执投票（非并行吞吐池）。master 执行一个区块并捕获 ReadContext（冷读），广播 `ReplicateExec` 给 slaves，slaves 从 ReadContext 复执并投票，凑齐 quorum `c` 后 master 把 RWSetTx 回推源分片。单节点回退（m=1,c=1）= 单 enclave 行为。
 
@@ -194,7 +192,7 @@ tee-host 是分片与 enclave 之间的桥梁，同时实现论文 §IV-C 的 en
 
 包级入口 `enclave_pool.Submit(task)` 供 chain_server 调用（slave 进程返回 false）。
 
-### 4.3 challenge/ — 四种 Challenge 检测（§IV-C2）
+### 4.3 challenge/ — 四种 Challenge 检测
 
 | 检测点函数 | 触发 |
 |---|---|
@@ -225,7 +223,6 @@ tee-host 是分片与 enclave 之间的桥梁，同时实现论文 §IV-C 的 en
 ## 5. tee-enclave — TEE 内执行引擎
 
 **入口**：`tee-enclave/main.go`（模块名 `tee-enclave`）
-**论文**：§IV-B
 
 运行在 TEE 环境中（目标阿里云 Nitro Enclave），启动时生成 Ed25519 签名密钥对，监听 50051（TCP/vsock 由 `config.yml` 的 `mode` 定）。接收 tee-host 的 `PutTx`，内部用 `enclave-evm` 执行并返回签名后的 `RWSetTx`。
 
@@ -244,7 +241,7 @@ tee-host 是分片与 enclave 之间的桥梁，同时实现论文 §IV-C 的 en
 
 ## 6. enclave-evm — 无状态 EVM 库
 
-**论文**：§IV-B。基于 go-ethereum 修改，作为 `tee-enclave` 的 EVM 库（replace 引入），不单独运行。与 sharding-evm 的关键区别：
+基于 go-ethereum 修改，作为 `tee-enclave` 的 EVM 库（replace 引入），不单独运行。与 sharding-evm 的关键区别：
 
 | 改动点 | 说明 |
 |---|---|
@@ -260,7 +257,7 @@ tee-host 是分片与 enclave 之间的桥梁，同时实现论文 §IV-C 的 en
 
 ## 7. GNN — 图神经网络分区
 
-**论文**：§IV-D。两套独立的 Python 实现，输出账户→分片分配方案（离线研究产物，不接 demo 运行时路由）。
+两套独立的 Python 实现，输出账户→分片分配方案（离线研究产物，不接 demo 运行时路由）。
 
 ### 7.1 GNN/ — 无监督 GNN 账户分配
 
@@ -289,10 +286,10 @@ GNN 的 `allocation_epoch*.csv` 是**离线研究/基线产物**；demo 的链�
 
 ## 8. scripts/demo/ — 跨分片 TEE Demo
 
-**论文**：全流程闭环。一键自验证的端到端 demo，两个版本：
+一键自验证的端到端 demo，两个版本：
 
 - `run_cross_shard_demo.sh` — 单 enclave 版（每分片 1 个 enclave，m=1 回退）
-- `run_cross_shard_demo_pool.sh` — enclave pool 版（论文 §IV-C：每分片 1 major + 1 guardian，c=2）
+- `run_cross_shard_demo_pool.sh` — enclave pool 版（每分片 1 major + 1 guardian，c=2）
 
 ### 8.1 资产
 
@@ -314,12 +311,12 @@ GNN 的 `allocation_epoch*.csv` 是**离线研究/基线产物**；demo 的链�
 
 ### 8.3 pool 版可选开关（环境变量，默认全关）
 
-| 开关 | 论文 | 内容 |
-|---|---|---|
-| `VERIFY_MERKLE=1` | §IV-B2 | 跨分片读取 Merkle proof 认证：分片生成证明、tee-host 透传、major/guardian 逐项验证 |
-| `REGISTRY=1` | §IV-C1 | 流程后跑 enclave 注册/质押/Commit-Reveal demo |
-| `CHALLENGE=1` | §IV-C2 | 链侧 `EnableChallenge=1`（challenge 受理开关） |
-| `OCC_TIMEOUT_DEMO=1` | §IV-B | `OccTimeoutSec=2` 稳定触发超时回滚（源分片强制回滚 + 目标分片强制解锁） |
+| 开关 | 内容 |
+|---|---|
+| `VERIFY_MERKLE=1` | 跨分片读取 Merkle proof 认证：分片生成证明、tee-host 透传、major/guardian 逐项验证 |
+| `REGISTRY=1` | 流程后跑 enclave 注册/质押/Commit-Reveal demo |
+| `CHALLENGE=1` | 链侧 `EnableChallenge=1`（challenge 受理开关） |
+| `OCC_TIMEOUT_DEMO=1` | `OccTimeoutSec=2` 稳定触发超时回滚（源分片强制回滚 + 目标分片强制解锁） |
 
 示例：`VERIFY_MERKLE=1 REGISTRY=1 bash scripts/demo/run_cross_shard_demo_pool.sh`
 
@@ -375,13 +372,13 @@ GNN 的 `allocation_epoch*.csv` 是**离线研究/基线产物**；demo 的链�
 | `32217+` | TCP | PBFT 节点 | 节点间共识（demo 2 分片：32217/32227、32317/32327） |
 | `38800` | TCP | supervisor | 监督节点 |
 
-## 附录 C：Merle 证明要点（§IV-B2）
+## 附录 C：Merle 证明要点
 
 - **Commit-before-Prove**：`chain/stateproof.go` 的 `proveSnapshot()` 先 `Statedb.Commit(height,true,false)` 再重开 `state.New(root,db)` 取证（错误串 `"commit before prove: %w"`）。`IntermediateRoot` 不够——其节点留在原 trie 工作集，新 trie 解析不了。
 - **证明响应携带 Account**：`GetCodeWithProof`/`GetAccountWithProof` 响应内嵌 `Account`（Nonce/Balance/StorageRoot/CodeHash）；`GetStateWithProof` 响应带 `StorageRootHex`+`StateRootHex` 锚定。enclave 用 `keccak(code)==code_hash` 验代码（代码不入 trie）。
 - **开关**：默认关。tee-host 配置 `sharding.verify_merkle=true` 决定是否调用 `ChainProofRpc`；链侧一旦注册始终服务。
 
-## 附录 D：OCC 超时回滚要点（§IV-B）
+## 附录 D：OCC 超时回滚要点
 
 - **配置**：`paramsConfig.json` 的 `OccTimeoutEnabled`（默认 0 关）/`OccTimeoutSec`（默认 30）。
 - **原语**（`core/txpool.go`）：`MarkOccPending/MarkOccLocked/ClearOcc` 记时间戳；`ExpiredPending/ExpiredLockedHeld` 返超时 txHash；`ForceRevert` 强制 `reverted`（**单调**，迟到的锁回复翻不了终态）。

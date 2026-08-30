@@ -63,8 +63,8 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 	// requestType ...
 	block := core.DecodeB(r.Msg.Content)
 	rphm.pbftNode.pl.Plog.Printf("S%dN%d : adding the block %d...now height = %d \n", rphm.pbftNode.ShardID, rphm.pbftNode.NodeID, block.Header.Number, rphm.pbftNode.CurChain.CurrentBlock.Header.Number)
-	
-	if rphm.pbftNode.NodeID != uint64(rphm.pbftNode.view.Load()){
+
+	if rphm.pbftNode.NodeID != uint64(rphm.pbftNode.view.Load()) {
 		rphm.pbftNode.CurChain.ApplyTransaction(block.Body, block.Header.Number)
 	}
 	rphm.pbftNode.CurChain.AddBlock(block)
@@ -93,26 +93,26 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 					// 不参与 ssid/rsid 跨分片中继分类（Get_PartitionMap("") 会 panic）。
 					interShardTxs = append(interShardTxs, tx)
 				} else {
-				ssid := rphm.pbftNode.CurChain.Get_PartitionMap(tx.Sender)
-				rsid := rphm.pbftNode.CurChain.Get_PartitionMap(tx.Recipient)
-				if !tx.Relayed && ssid != rphm.pbftNode.ShardID {
-					log.Panic("incorrect tx")
-				}
-				if tx.Relayed && rsid != rphm.pbftNode.ShardID {
-					log.Panic("incorrect tx")
-				}
-				if rsid != rphm.pbftNode.ShardID {
-					// transactions to be relayed
-					relay1Txs = append(relay1Txs, tx)
-					tx.Relayed = true
-					rphm.pbftNode.CurChain.Txpool.AddRelayTx(tx, rsid)
-				} else {
-					if tx.Relayed {
-						relay2Txs = append(relay2Txs, tx)
-					} else {
-						interShardTxs = append(interShardTxs, tx)
+					ssid := rphm.pbftNode.CurChain.Get_PartitionMap(tx.Sender)
+					rsid := rphm.pbftNode.CurChain.Get_PartitionMap(tx.Recipient)
+					if !tx.Relayed && ssid != rphm.pbftNode.ShardID {
+						log.Panic("incorrect tx")
 					}
-				}
+					if tx.Relayed && rsid != rphm.pbftNode.ShardID {
+						log.Panic("incorrect tx")
+					}
+					if rsid != rphm.pbftNode.ShardID {
+						// transactions to be relayed
+						relay1Txs = append(relay1Txs, tx)
+						tx.Relayed = true
+						rphm.pbftNode.CurChain.Txpool.AddRelayTx(tx, rsid)
+					} else {
+						if tx.Relayed {
+							relay2Txs = append(relay2Txs, tx)
+						} else {
+							interShardTxs = append(interShardTxs, tx)
+						}
+					}
 				}
 			}
 
@@ -127,10 +127,10 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 			if tx.RWSetTx != nil {
 				switch {
 				case tx.RelayedRW:
-					// do the lock action for readset 
+					// do the lock action for readset
 					lockresult := "locked"
-					for _, rs := range tx.RWSetTx.ReadSet  {
-						if (rphm.pbftNode.CurChain.Get_PartitionMap(rs.Addr) != rphm.pbftNode.ShardID) {
+					for _, rs := range tx.RWSetTx.ReadSet {
+						if rphm.pbftNode.CurChain.Get_PartitionMap(rs.Addr) != rphm.pbftNode.ShardID {
 							continue // only lock the states in the current shard
 						}
 						if !rphm.pbftNode.CurChain.LockState(string(tx.TxHash), rs.Addr, rs.Key, rs.Value, tx.RWSetTx.BlockID) {
@@ -183,8 +183,8 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 
 				case tx.CommitRw:
 					// do the unlock action
-					for _, rs := range tx.RWSetTx.ReadSet  {
-						if (rphm.pbftNode.CurChain.Get_PartitionMap(rs.Addr) != rphm.pbftNode.ShardID) {
+					for _, rs := range tx.RWSetTx.ReadSet {
+						if rphm.pbftNode.CurChain.Get_PartitionMap(rs.Addr) != rphm.pbftNode.ShardID {
 							continue // only lock the states in the current shard
 						}
 						rphm.pbftNode.CurChain.UnLockState(string(tx.TxHash), rs.Addr, rs.Key)
@@ -201,7 +201,7 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 
 					// todo write account
 					for _, account := range tx.RWSetTx.Accounts {
-						if (rphm.pbftNode.CurChain.Get_PartitionMap(account.Addr) != rphm.pbftNode.ShardID) {
+						if rphm.pbftNode.CurChain.Get_PartitionMap(account.Addr) != rphm.pbftNode.ShardID {
 							continue // only lock the states in the current shard
 						}
 						rphm.pbftNode.CurChain.WriteAccountIfNewer(account.Addr, account.Nonce, account.Balance, tx.RWSetTx.TxIdx, tx.RWSetTx.BlockID)
@@ -211,12 +211,12 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 					rphm.pbftNode.CurChain.Txpool.ClearOcc(txHash0(tx))
 				case tx.RevertRW:
 					// do the unlock action
-					for _, rs := range tx.RWSetTx.ReadSet  {
-						if (rphm.pbftNode.CurChain.Get_PartitionMap(rs.Addr) != rphm.pbftNode.ShardID) {
+					for _, rs := range tx.RWSetTx.ReadSet {
+						if rphm.pbftNode.CurChain.Get_PartitionMap(rs.Addr) != rphm.pbftNode.ShardID {
 							continue // only lock the states in the current shard
 						}
 						rphm.pbftNode.CurChain.UnLockState(string(tx.TxHash), rs.Addr, rs.Key)
-					
+
 					}
 
 					for _, ws := range tx.RWSetTx.WriteSet {
@@ -266,7 +266,7 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 					rphm.pbftNode.CurChain.Txpool.MarkOccPending(txHash)
 
 				}
-				
+
 			}
 		}
 
@@ -277,7 +277,16 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 		// OCC 超时处置先于本轮中继：回滚扇出复用同一 RelayPool，随本轮一起发送
 		rphm.enforceOccTimeout()
 		rphm.pbftNode.RelayMsgSend()
-		
+
+		// GNN 配置分片闭环：主节点采集本块交易流，epoch 边界触发回传/驱动。
+		// 仅普通交易（RWSetTx 为 OCC 内部伪交易，无真实 from/to，不采集）。
+		if params.EnableGnnStats != 0 {
+			rphm.collectGnnRows(block)
+			if block.Header.Number%uint64(params.GnnEpochLen) == 0 {
+				rphm.pbftNode.gnnEpochBoundary(block.Header.Number)
+			}
+		}
+
 		csctxRoot := chain.GetCSCTxTreeRoot(block.Body)
 		// 异步提交到 tee-host，RWSetTx 由 tee-host 通过 PutRWTx 异步推回分片
 		rpcmodule.SendBlockTxsToTee(block.Header.Number, csctxRoot, teeTxs)
@@ -336,6 +345,68 @@ func (rphm *RawRelayPbftExtraHandleMod) HandleinCommit(cmsg *message.Commit) boo
 		// rpcmodule.TestRpc()
 	}
 	return true
+}
+
+// collectGnnRows 采集本块普通交易（from/to/value/block）进 gnnTxBuffer。
+// 仅主节点（NodeID==0）采集避免副本重复；RWSetTx 为 OCC 内部伪交易，跳过。
+func (rphm *RawRelayPbftExtraHandleMod) collectGnnRows(block *core.Block) {
+	if rphm.pbftNode.NodeID != 0 {
+		return
+	}
+	blockNum := strconv.FormatUint(block.Header.Number, 10)
+	var rows []message.GnnTxRow
+	for _, tx := range block.Body {
+		if tx.RWSetTx != nil {
+			continue // OCC 伪交易，无真实 from/to
+		}
+		val := ""
+		if tx.Value != nil {
+			val = tx.Value.String()
+		}
+		rows = append(rows, message.GnnTxRow{
+			Block: blockNum,
+			From:  string(tx.Sender),
+			To:    string(tx.Recipient),
+			Value: val,
+		})
+	}
+	if len(rows) == 0 {
+		return
+	}
+	rphm.pbftNode.gnnMu.Lock()
+	rphm.pbftNode.gnnTxBuffer = append(rphm.pbftNode.gnnTxBuffer, rows...)
+	rphm.pbftNode.gnnMu.Unlock()
+}
+
+// gnnEpochBoundary 在 epoch 边界处理采集到的交易流：
+// 非 0 分片把本 epoch 的 gnnTxBuffer 回传给 shard 0 并清空缓冲；
+// shard 0 聚合本地缓冲后启动 GNN 产出分配并回写链（见 gnn_driver.go）。
+func (p *PbftConsensusNode) gnnEpochBoundary(blockHeight uint64) {
+	epoch := blockHeight / uint64(params.GnnEpochLen)
+
+	// 非 0 分片：回传交易流给 shard 0，清空本地缓冲。
+	if p.ShardID != 0 {
+		p.gnnMu.Lock()
+		rows := p.gnnTxBuffer
+		p.gnnTxBuffer = nil
+		p.gnnMu.Unlock()
+		if len(rows) == 0 {
+			return
+		}
+		gm := message.GnnStatsMsg{Epoch: epoch, SenderShardID: p.ShardID, Rows: rows}
+		gByte, err := json.Marshal(gm)
+		if err != nil {
+			log.Panic(err)
+		}
+		msg_send := message.MergeMessage(message.CGnnStats, gByte)
+		go networks.TcpDial(msg_send, p.ip_nodeTable[0][0])
+		p.pl.Plog.Printf("S%dN%d : sent GNN stats to shard 0, epoch %d, rows %d\n", p.ShardID, p.NodeID, epoch, len(rows))
+		return
+	}
+
+	// shard 0：启动 GNN 闭环（组 CSV → 训练 → 读回分配 → 推 CPartitionMsg）。
+	// 非 0 分片的回传通过 CGnnStats 异步到达 gnnAggregator，给一点时间收敛后驱动。
+	go p.gnnDriver(epoch)
 }
 
 func (rphm *RawRelayPbftExtraHandleMod) HandleReqestforOldSeq(*message.RequestOldMessage) bool {

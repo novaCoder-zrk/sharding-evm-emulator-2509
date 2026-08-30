@@ -1,6 +1,6 @@
 # GNN Workload-Drift Experiment (100k blocks, 20 epochs)
 
-Standalone package for the GPU machine. Trains the Symphony IV-D GNN
+Standalone package for the GPU machine. Trains the GNN
 account allocation on 100,000 blocks (24250000–24349999, ~34.5M txs),
 5000 blocks per epoch → 20 epochs, evaluating each epoch on its own
 training set (`--eval_on_train`). Outputs per-epoch cross-shard ratio,

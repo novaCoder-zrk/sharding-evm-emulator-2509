@@ -188,7 +188,7 @@ sharding:
     - "127.0.0.1:12886"           # shard 0, node0
     - "127.0.0.1:12887"           # shard 1, node0
   partition_file: ""              # 空 = 按 Addr2Shard（地址末 8 hex mod shard_num）
-  verify_merkle: false            # true = 开启跨分片读取 Merkle proof 认证（论文 §IV-B2）
+  verify_merkle: false            # true = 开启跨分片读取 Merkle proof 认证
 
 # enclave pool 拓扑（无此段 => 单节点回退 m=1,c=1，等价单 enclave 行为）
 enclave_pools:
@@ -196,7 +196,7 @@ enclave_pools:
   quorum: 2                       # c=2：major + guardian 全体同意
   timeout_sec: 15
   challenge:
-    enable: false                 # true = 开启四种 challenge 检测（论文 §IV-C2，另需链侧 EnableChallenge=1）
+    enable: false                 # true = 开启四种 challenge 检测（另需链侧 EnableChallenge=1）
     vote_timeout_sec: 15
     liveness_timeout_sec: 16
     stale_slack_blocks: 8
@@ -344,19 +344,19 @@ bash build_and_copy.sh    # docker build → docker save → scp 到远端
 
 ```bash
 bash scripts/demo/run_cross_shard_demo.sh        # 单 enclave 版（每分片 1 个 enclave，m=1 回退）
-bash scripts/demo/run_cross_shard_demo_pool.sh   # enclave pool 版（论文 §IV-C：每分片 1 major + 1 guardian，c=2）
+bash scripts/demo/run_cross_shard_demo_pool.sh   # enclave pool 版（每分片 1 major + 1 guardian，c=2）
 ```
 
 脚本自动：编译三组件 → 设链侧 `TeeRpcEndPoints` → 清端口/旧状态 → 按 `tee-enclave → tee-host → 分片 → supervisor` 顺序启动 → 注入 `gen/txs.json` → 轮询 `[Demo]` 日志标记验证闭环（单 enclave 8 步，pool 11 步）→ 查最终合约状态断言（Counter_B=122 / Counter_C=206 / Counter_A=0）。
 
 ### 7.1 pool 版可选开关（环境变量，默认全关）
 
-| 开关 | 论文 | 内容 |
-|---|---|---|
-| `VERIFY_MERKLE=1` | §IV-B2 | 跨分片读取 Merkle proof 认证：分片生成证明、tee-host 透传、major/guardian 逐项 `trie.VerifyProof` 验证 |
-| `REGISTRY=1` | §IV-C1 | 流程结束后跑 enclave 注册/质押/Commit-Reveal demo（`demotools/tee_registry`） |
-| `CHALLENGE=1` | §IV-C2 | 链侧 `EnableChallenge=1`（challenge 受理开关，另需 tee-host `enclave_pools.challenge.enable: true`） |
-| `OCC_TIMEOUT_DEMO=1` | §IV-B | `OccTimeoutSec=2` 稳定触发超时回滚（源分片强制回滚 + 目标分片强制解锁） |
+| 开关 | 内容 |
+|---|---|
+| `VERIFY_MERKLE=1` | 跨分片读取 Merkle proof 认证：分片生成证明、tee-host 透传、major/guardian 逐项 `trie.VerifyProof` 验证 |
+| `REGISTRY=1` | 流程结束后跑 enclave 注册/质押/Commit-Reveal demo（`demotools/tee_registry`） |
+| `CHALLENGE=1` | 链侧 `EnableChallenge=1`（challenge 受理开关，另需 tee-host `enclave_pools.challenge.enable: true`） |
+| `OCC_TIMEOUT_DEMO=1` | `OccTimeoutSec=2` 稳定触发超时回滚（源分片强制回滚 + 目标分片强制解锁） |
 
 示例：`VERIFY_MERKLE=1 REGISTRY=1 bash scripts/demo/run_cross_shard_demo_pool.sh`
 

@@ -25,6 +25,9 @@ const (
 
 	CBlockInfo MessageType = "BlockInfo"
 	CSeqIDinfo MessageType = "SequenceID"
+
+	// CGnnStats 携带一个分片在 epoch 内采集的交易流，回传给 shard 0 喂 GNN。
+	CGnnStats MessageType = "GnnStats"
 )
 
 var (
@@ -108,6 +111,21 @@ type BlockInfoMsg struct {
 type SeqIDinfo struct {
 	SenderShardID uint64
 	SenderSeq     uint64
+}
+
+// GnnTxRow 是回传给 shard 0 的单笔交易流记录（value 缺省时为空串）。
+type GnnTxRow struct {
+	Block string
+	From  string
+	To    string
+	Value string
+}
+
+// GnnStatsMsg 由非 0 分片在 epoch 边界发往 shard 0，携带本 epoch 的交易流。
+type GnnStatsMsg struct {
+	Epoch         uint64
+	SenderShardID uint64
+	Rows          []GnnTxRow
 }
 
 func MergeMessage(msgType MessageType, content []byte) []byte {
