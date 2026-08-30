@@ -73,11 +73,11 @@ var (
 	// GnnEpochLen 触发一次 GNN 重分配的区块间隔（区块数）。
 	GnnEpochLen = 10000
 	// GnnScriptDir 是 run_epoch_allocation.py 所在目录（shard 0 经 exec 调用）。
-	GnnScriptDir = "../gnn-workload-drift"
+	GnnScriptDir = "../GNN"
 	// GnnPython 是启动 GNN 脚本的解释器。
 	GnnPython = "python3"
 	// GnnOutDir 是 GNN 输入 CSV / allocation_epoch*.csv 的读写目录。
-	GnnOutDir = "../gnn-workload-drift/outputs"
+	GnnOutDir = "../GNN/outputs"
 )
 
 // network layer

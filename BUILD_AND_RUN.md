@@ -4,7 +4,7 @@
 
 所有命令默认在对应模块目录下执行（配置文件多为相对路径）。
 
-环境：Go 1.23+（仓库使用 `go1.23.7`，linux/amd64）；demo 另需 Python 3 与 `solc`（仅重新生成资产时）。
+环境：Go 1.23+（仓库使用 `go1.23.7`，linux/amd64）；demo 另需 Python 3 与 `solc`。
 
 ---
 
@@ -23,19 +23,6 @@
 
 > `enclave-evm` 与 `sharding-evm` 是两份独立的改造版 geth，分别作为 `tee-enclave` 和 `sharding-blockchain` 的 EVM 库（通过 replace 引入），一般不单独运行为可执行程序。
 
-### 端口与角色一览
-
-| 端口 | 协议 | 归属 | 用途 |
-|---|---|---|---|
-| `17178` | TCP | tee-host `chain_server` | 接收 sharding-blockchain 的 `SendTxs`（整块 CSCTxs） |
-| `5005`  | TCP / vsock | tee-host `enclave_server` | 供 enclave 回连 host（状态转发等）；模式由 `config.yml` 的 `enclave.mode` 决定 |
-| `50051` | TCP / vsock | tee-enclave | 接收 tee-host 的 `PutTx`；两端各自 `config.yml` 的 `mode` 决定 tcp 或 vsock |
-| `17100+` | TCP | tee-host `pool_rpc` | enclave pool 内 master↔slave 通信（pool 版） |
-| `12886` | TCP | sharding-blockchain `rpc_server` | 接收 tee-host 的 `PutRWTx` / `GetState` / `GetAccount` / `GetCode`（+shardID） |
-| `32217/32227/32317/32327` | TCP | sharding-blockchain PBFT 节点（demo 2 分片） | 节点间共识通信 |
-| `38800` | TCP | sharding-blockchain supervisor | 监督节点 |
-
-> tee-host 的 `request_chain.PutRWTx` 在传统单 enclave 路径下曾硬编码 `localhost:12886`；**当前 pool 路径**（`chain_server.SendTxs → enclave_pool.Submit → PoolExecutor`）会把 `SourceShardID` 一路透传到 `PutRWTx`，回推到正确分片。`tx_consumer`（旧路径）已废弃。
 
 ---
 
@@ -286,59 +273,23 @@ cd tee-enclave
 
 监听方式由 `config.yml` 的 `mode` 决定，需与 tee-host 的 `enclave.mode` 保持一致：
 - `mode: tcp` → 监听 TCP `0.0.0.0:50051`（普通环境，本地联调）。
-- `mode: vsock` → 监听 vsock `50051`（生产 Nitro Enclave）。
+- `mode: vsock` → 监听 vsock `50051`（生产  Enclave）。
 
-**生产环境（Nitro Enclave，vsock）**：把 `config/config.yml` 的 `mode` 设为 `vsock`，打包部署：
+**生产环境（ Enclave，vsock）**：把 `config/config.yml` 的 `mode` 设为 `vsock`，打包部署：
 ```bash
 # 1. 将 tee-enclave + enclave-evm 打包为 docker 镜像（注意镜像内需含 config/config.yml 且 mode=vsock）
 docker build -t enclave:latest .
 # 2. 构建 EIF
-sudo nitro-cli build-enclave --docker-uri enclave:latest --output-file enclave.eif
+sudo enclave-cli build-enclave --docker-uri enclave:latest --output-file enclave.eif
 # 3. 运行 enclave
-sudo nitro-cli run-enclave --cpu-count 2 --memory 1024 --eif-path enclave.eif
+sudo enclave-cli run-enclave --cpu-count 2 --memory 1024 --eif-path enclave.eif
 ```
 
-### 4.5 测试客户端
 
-```bash
-cd tee-enclave/test-client
-go run client.go        # 向 enclave 发送测试 PutTx（已用 TCP）
-```
 
 ---
 
-## 5. enclave-evm / sharding-evm（改造版 geth）
-
-两者 `go.mod` 模块名均为 `github.com/ethereum/go-ethereum`，分别作为 `tee-enclave`、`sharding-blockchain` 的 EVM 库（通过 replace 引入），**不需要单独运行为可执行程序**。
-
-如需做编译检查：
-```bash
-cd enclave-evm   && go build ./...
-cd sharding-evm  && go build ./...
-```
-
-> 注意：`tee-host/go.mod` 中有一条 `replace github.com/ethereum/go-ethereum v1.15.6 => ../go-ethereum`，但仓库顶层**不存在 `go-ethereum` 目录**。由于 tee-host 实际未 import go-ethereum，`go build` 不受影响；但执行 `go mod tidy` 可能报错，可按需删除该条 replace。
-
----
-
-## 6. vsock-rpc-demo（vsock 通信示例）
-
-模块名 `vsock-rpc`，入口 `main/main.go`（cobra `start`）。
-
-```bash
-cd vsock-rpc-demo
-make build                # 产出 vsock-rpc-demo/vsock-rpc
-bash run.sh               # ./vsock-rpc start -c ./config/config.yml
-```
-
-Docker 打包与分发：
-```bash
-bash build_and_copy.sh    # docker build → docker save → scp 到远端
-```
-
----
-
-## 7. 跨分片 TEE Demo（一键端到端）
+## 5. 跨分片 TEE Demo（一键端到端）
 
 **推荐用 demo 脚本验证完整闭环**，无需手写启动顺序。在仓库根目录：
 
@@ -349,7 +300,7 @@ bash scripts/demo/run_cross_shard_demo_pool.sh   # enclave pool 版（每分片 
 
 脚本自动：编译三组件 → 设链侧 `TeeRpcEndPoints` → 清端口/旧状态 → 按 `tee-enclave → tee-host → 分片 → supervisor` 顺序启动 → 注入 `gen/txs.json` → 轮询 `[Demo]` 日志标记验证闭环（单 enclave 8 步，pool 11 步）→ 查最终合约状态断言（Counter_B=122 / Counter_C=206 / Counter_A=0）。
 
-### 7.1 pool 版可选开关（环境变量，默认全关）
+### 5.1 pool 版可选开关（环境变量，默认全关）
 
 | 开关 | 内容 |
 |---|---|
@@ -360,7 +311,7 @@ bash scripts/demo/run_cross_shard_demo_pool.sh   # enclave pool 版（每分片 
 
 示例：`VERIFY_MERKLE=1 REGISTRY=1 bash scripts/demo/run_cross_shard_demo_pool.sh`
 
-### 7.2 enclave pool 版拓扑（每分片 m=2, c=2）
+### 5.2 enclave pool 版拓扑（每分片 m=2, c=2）
 
 | 分片 | 节点 | tee-host rpc | enclave_server | pool_rpc | tee-enclave |
 |---|---|---|---|---|---|
@@ -371,20 +322,9 @@ bash scripts/demo/run_cross_shard_demo_pool.sh   # enclave pool 版（每分片 
 
 > 单独拉起单分片（shard0）pool（m=3,c=2，非 demo 用）可用 `bash scripts/start_enclave_pool.sh`（前置：该分片 rpc_server 已在 12886 监听）。`build` 参数仅编译不启动。
 
-### 7.3 资产再生成（可选）
-
-```bash
-cd scripts/demo
-solc --bin --bin-runtime --abi Counter.sol -o build/
-python3 gen_demo_assets.py          # 地址按 last8hex%2 确定性暴力搜索
-cd ../sharding-blockchain && go run ./demotools/verify_assets ../scripts/demo/gen   # 进程内验证
-```
-
-> demo 限制：部署合约代码只存在于部署分片；其他分片无法本地检测"跨分片调用已部署合约"。故 demo 用真实部署（Counter_A）+ alloc 预置（Counter_B/C）覆盖两方向跨分片调用。Merkle 证明用「Commit+重开」模式，会重开分片 Statedb，仅建议 `VERIFY_MERKLE=1` 验证场景用。
-
 ---
 
-## 8. 手动端到端本地联调（不用 demo 脚本）
+## 6. 手动端到端本地联调（不用 demo 脚本）
 
 启动顺序：**tee-enclave → tee-host → sharding-blockchain**。
 
@@ -406,31 +346,3 @@ bash run.sh
 > 切换到 vsock（生产）：把两个 `config.yml` 的 `mode` 都改为 `vsock`，在 vsock-capable 环境重启即可，无需改代码。
 
 数据流：sharding-blockchain 把整块 CSCTxs 经 `SendTxs` 发到 tee-host:17178 → tee-host 的 pool master 先执行完全部交易（逐笔 `PutTx` 到 enclave:50051，捕获 ReadContext 广播给 guardian 复执投票）→ 达 quorum 后 enclave 返回带 `TxHash` 的签名 `RWSetTx` → tee-host 经 `PutRWTx` 推回源分片 `12886+shardID` → 源链以 `rwTx.TxHash` 索引入池，跑 OCC 三阶段（加锁→汇总→提交/回滚）。
-
-### 联调前端口检查
-
-确保以下端口未被占用：`50051`（enclave）、`17178`、`5005`（tee-host）、`12886`、`32217/32227/32237/32247`、`38800`（sharding-blockchain）。
-```bash
-ss -ltnp | grep -E '50051|17178|5005|12886|32217|32227|32237|32247|38800'
-```
-
----
-
-## 9. 常见问题
-
-| 现象 | 原因 / 处理 |
-|---|---|
-| sharding-blockchain 启动即 `Error reading file: ... paramsConfig.json` | 未在 `sharding-blockchain/` 目录运行，或缺少 `paramsConfig.json`（被 gitignore，需本地自备） |
-| 节点无法把交易送到 TEE | `paramsConfig.json` 的 `RpcEndPoint`/`TeeRpcEndPoints` 未指向 tee-host（本地单 enclave 应 `127.0.0.1:17178`；pool 应为各分片 major 端口） |
-| tee-host 报 `PutRWTx` 连接失败 | 源分片 `rpc_server` 未在 `12886+shardID` 监听；旧 `tx_consumer` 路径已废弃，应走 pool 路径 |
-| tee-host 报 `PutTx` 连接 enclave 失败 | enclave 未启动；或两端 `config.yml` 的 `mode` 不一致；或 tcp 模式下 `tcp_host/tcp_port` 指向错误 |
-| tee-host 启动即退出，日志含 `failed to listen on vsock port 5005` | `enclave.mode` 设为了 `vsock` 但本机无 vsock 设备；本地联调改回 `mode: tcp` |
-| `go mod tidy` 在 tee-host 报 `../go-ethereum` 不存在 | 删除 `tee-host/go.mod` 中无用的 `replace ... => ../go-ethereum` |
-| enclave 启动报 vsock 相关错误 | 本地无 vsock 设备；把 `tee-enclave/config/config.yml` 的 `mode` 改为 `tcp` |
-| pb-pool/pb-challenge/pb-proof 重新生成 proto 报 `SupportPackageIsVersion9`/`StaticMethod` | 仓库 pin `grpc v1.40.0` 与新版 `protoc-gen-go-grpc` 不兼容；各包 `generate.sh` 已 sed 回退到 `Version7` 并去 `StaticMethod`，勿手跑 protoc 覆盖 |
-| 端口冲突 | 用 `bash sharding-blockchain/kill.sh` 或 `ss -ltnp` 定位并释放 |
-| OCC 超时误杀在途事务 | `OccTimeoutSec` 设得过小（应 ≥ 数个出块间隔）；或关 `OccTimeoutEnabled` |
-
----
-
-*文档日期：2026-08-28 · 基于 `cross-shard-tee-demo` 分支（commit f7966a1）*

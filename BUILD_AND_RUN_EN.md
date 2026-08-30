@@ -4,7 +4,7 @@ This document covers how to build and run each subdirectory (Go module) of the `
 
 Unless noted, run commands from the module's own directory (config files use relative paths).
 
-Environment: Go 1.23+ (the repo uses `go1.23.7`, linux/amd64); the demo additionally needs Python 3 and `solc` (only when regenerating assets).
+Environment: Go 1.23+ (the repo uses `go1.23.7`, linux/amd64); the demo additionally needs Python 3 and `solc` .
 
 ---
 
@@ -15,7 +15,7 @@ The system consists of 6 Go modules that reference each other via `go.mod` `repl
 | Directory | go.mod module | Role | geth source (replace) | Other replace |
 |---|---|---|---|---|
 | `sharding-blockchain` | `blockEmulator` | Sharded blockchain main chain (PBFT nodes + supervisor) | `../sharding-evm` | `tee-host => ../tee-host` |
-| `tee-host` | `tee-host` | TEE ↔ shard proxy + enclave pool + challenge | none (see §5 caveat) | — |
+| `tee-host` | `tee-host` | TEE ↔ shard proxy + enclave pool + challenge | none | — |
 | `tee-enclave` | `tee-enclave` | In-TEE stateless EVM execution engine | `../enclave-evm` | `tee-host => ../tee-host` |
 | `enclave-evm` | `github.com/ethereum/go-ethereum` | Modified geth (for the enclave) | — | `tee-host => ../tee-host` |
 | `sharding-evm` | `github.com/ethereum/go-ethereum` | Modified geth (for the main chain, detects cross-shard contract calls) | — | — |
@@ -23,19 +23,7 @@ The system consists of 6 Go modules that reference each other via `go.mod` `repl
 
 > `enclave-evm` and `sharding-evm` are two independent modified copies of geth, used as EVM libraries for `tee-enclave` and `sharding-blockchain` respectively (via `replace`); they are generally not run as standalone executables.
 
-### Ports & roles
 
-| Port | Protocol | Owner | Purpose |
-|---|---|---|---|
-| `17178` | TCP | tee-host `chain_server` | Receives `SendTxs` from sharding-blockchain (a block's CSCTxs) |
-| `5005` | TCP / vsock | tee-host `enclave_server` | Enclave calls back to host (state forwarding, etc.); mode set by `config.yml` `enclave.mode` |
-| `50051` | TCP / vsock | tee-enclave | Receives tee-host's `PutTx`; each side's `config.yml` `mode` picks tcp or vsock |
-| `17100+` | TCP | tee-host `pool_rpc` | Intra-pool master↔slave (pool variant) |
-| `12886` | TCP | sharding-blockchain `rpc_server` | Receives tee-host's `PutRWTx` / `GetState` / `GetAccount` / `GetCode` (+shardID) |
-| `32217/32227/32317/32327` | TCP | sharding-blockchain PBFT nodes (demo 2 shards) | Inter-node consensus |
-| `38800` | TCP | sharding-blockchain supervisor | Monitor node |
-
-> tee-host's `request_chain.PutRWTx` used to hardcode `localhost:12886` in the legacy single-enclave path; the **current pool path** (`chain_server.SendTxs → enclave_pool.Submit → PoolExecutor`) threads `SourceShardID` all the way to `PutRWTx` to push back to the correct shard. The old `tx_consumer` path is deprecated.
 
 ---
 
@@ -286,59 +274,21 @@ cd tee-enclave
 
 The listen mode is decided by `config.yml`'s `mode` and must match tee-host's `enclave.mode`:
 - `mode: tcp` → listens on TCP `0.0.0.0:50051` (normal env, local integration).
-- `mode: vsock` → listens on vsock `50051` (production Nitro Enclave).
+- `mode: vsock` → listens on vsock `50051` (production  Enclave).
 
-**Production (Nitro Enclave, vsock)**: set `config/config.yml`'s `mode` to `vsock` and package/deploy:
+**Production ( Enclave, vsock)**: set `config/config.yml`'s `mode` to `vsock` and package/deploy:
 ```bash
 # 1. Build a docker image with tee-enclave + enclave-evm (the image must contain config/config.yml with mode=vsock)
 docker build -t enclave:latest .
 # 2. Build the EIF
-sudo nitro-cli build-enclave --docker-uri enclave:latest --output-file enclave.eif
+sudo enclave-cli build-enclave --docker-uri enclave:latest --output-file enclave.eif
 # 3. Run the enclave
-sudo nitro-cli run-enclave --cpu-count 2 --memory 1024 --eif-path enclave.eif
-```
-
-### 4.5 Test client
-
-```bash
-cd tee-enclave/test-client
-go run client.go        # send a test PutTx to the enclave (uses TCP)
+sudo enclave-cli run-enclave --cpu-count 2 --memory 1024 --eif-path enclave.eif
 ```
 
 ---
 
-## 5. enclave-evm / sharding-evm (modified geth)
-
-Both have `go.mod` module name `github.com/ethereum/go-ethereum` and serve as the EVM libraries of `tee-enclave` and `sharding-blockchain` respectively (via `replace`); they **do not need to be run as standalone executables**.
-
-For a compile check:
-```bash
-cd enclave-evm   && go build ./...
-cd sharding-evm  && go build ./...
-```
-
-> Note: `tee-host/go.mod` has `replace github.com/ethereum/go-ethereum v1.15.6 => ../go-ethereum`, but there is **no `go-ethereum` directory** at the repo root. Since tee-host doesn't actually import go-ethereum, `go build` is unaffected; but `go mod tidy` may error — you can remove that replace line if needed.
-
----
-
-## 6. vsock-rpc-demo (vsock example)
-
-Module name `vsock-rpc`, entry `main/main.go` (cobra `start`).
-
-```bash
-cd vsock-rpc-demo
-make build                # produces vsock-rpc-demo/vsock-rpc
-bash run.sh               # ./vsock-rpc start -c ./config/config.yml
-```
-
-Docker packaging & distribution:
-```bash
-bash build_and_copy.sh    # docker build → docker save → scp to remote
-```
-
----
-
-## 7. Cross-shard TEE demo (one-shot end-to-end)
+## 5. Cross-shard TEE demo (one-shot end-to-end)
 
 **The recommended way to validate the full closed loop** — no manual startup ordering needed. From the repo root:
 
@@ -349,7 +299,7 @@ bash scripts/demo/run_cross_shard_demo_pool.sh   # enclave-pool variant (1 major
 
 The script automatically: builds the three components → sets chain-side `TeeRpcEndPoints` → cleans ports/old state → starts `tee-enclave → tee-host → shards → supervisor` in order → injects `gen/txs.json` → polls `[Demo]` log markers to verify the closed loop (8 steps single-enclave, 11 steps pool) → queries final contract state and asserts (Counter_B=122 / Counter_C=206 / Counter_A=0).
 
-### 7.1 Pool-variant optional switches (env vars, all default off)
+### 5.1 Pool-variant optional switches (env vars, all default off)
 
 | Switch | What it does |
 |---|---|
@@ -360,7 +310,7 @@ The script automatically: builds the three components → sets chain-side `TeeRp
 
 Example: `VERIFY_MERKLE=1 REGISTRY=1 bash scripts/demo/run_cross_shard_demo_pool.sh`
 
-### 7.2 Enclave-pool topology (per shard m=2, c=2)
+### 5.2 Enclave-pool topology (per shard m=2, c=2)
 
 | Shard | Node | tee-host rpc | enclave_server | pool_rpc | tee-enclave |
 |---|---|---|---|---|---|
@@ -371,20 +321,10 @@ Example: `VERIFY_MERKLE=1 REGISTRY=1 bash scripts/demo/run_cross_shard_demo_pool
 
 > To launch a single-shard (shard0) pool standalone (m=3,c=2, not the demo): `bash scripts/start_enclave_pool.sh` (prerequisite: that shard's rpc_server is up on 12886). Pass `build` to compile only without starting.
 
-### 7.3 Regenerate assets (optional)
-
-```bash
-cd scripts/demo
-solc --bin --bin-runtime --abi Counter.sol -o build/
-python3 gen_demo_assets.py          # brute-force-search addresses by last8hex%2
-cd ../sharding-blockchain && go run ./demotools/verify_assets ../scripts/demo/gen   # in-process verification
-```
-
-> Demo limitation: deployed contract code exists only on the deploying shard, so other shards can't locally detect a cross-shard call to a deployed contract. The demo therefore uses a real deploy (Counter_A) + alloc preseed (Counter_B/C) to cover both cross-shard directions. Merkle proofs use a "Commit+reopen" mode that reopens the shard Statedb — only recommended for the `VERIFY_MERKLE=1` verification scenario.
 
 ---
 
-## 8. Manual end-to-end local integration (without the demo script)
+## 6. Manual end-to-end local integration (without the demo script)
 
 Startup order: **tee-enclave → tee-host → sharding-blockchain**.
 
@@ -407,30 +347,4 @@ bash run.sh
 
 Data flow: sharding-blockchain sends a block's CSCTxs via `SendTxs` to tee-host:17178 → tee-host's pool major executes all txs (sends each `PutTx` to enclave:50051, captures the ReadContext, broadcasts to the guardian for re-execution voting) → on reaching quorum the enclave returns a signed `RWSetTx` with a `TxHash` → tee-host pushes it back via `PutRWTx` to the source shard `12886+shardID` → the source chain indexes it by `rwTx.TxHash` into the pool and runs the OCC three phases (lock → tally → commit/revert).
 
-### Pre-integration port check
 
-Make sure these ports are free: `50051` (enclave), `17178`, `5005` (tee-host), `12886`, `32217/32227/32237/32247`, `38800` (sharding-blockchain).
-```bash
-ss -ltnp | grep -E '50051|17178|5005|12886|32217|32227|32237|32247|38800'
-```
-
----
-
-## 9. Troubleshooting
-
-| Symptom | Cause / Fix |
-|---|---|
-| sharding-blockchain exits with `Error reading file: ... paramsConfig.json` | Not running in `sharding-blockchain/`, or missing `paramsConfig.json` (gitignored; must be local) |
-| Node can't deliver txs to the TEE | `paramsConfig.json`'s `RpcEndPoint`/`TeeRpcEndPoints` not pointing at tee-host (local single-enclave should be `127.0.0.1:17178`; pool should be each shard's major port) |
-| tee-host reports `PutRWTx` connection failure | Source shard's `rpc_server` not listening on `12886+shardID`; the old `tx_consumer` path is deprecated — use the pool path |
-| tee-host reports `PutTx` connection to enclave failed | Enclave not started; or the two `config.yml` `mode` values disagree; or `tcp_host/tcp_port` point wrong in tcp mode |
-| tee-host exits on startup with `failed to listen on vsock port 5005` | `enclave.mode` set to `vsock` but no vsock device; set `mode: tcp` for local integration |
-| `go mod tidy` in tee-host errors on `../go-ethereum` | Remove the unused `replace ... => ../go-ethereum` from `tee-host/go.mod` |
-| Enclave startup errors with vsock | No vsock device locally; set `tee-enclave/config/config.yml`'s `mode` to `tcp` |
-| Re-generating pb-pool/pb-challenge/pb-proof proto errors with `SupportPackageIsVersion9`/`StaticMethod` | The repo pins `grpc v1.40.0`, incompatible with new `protoc-gen-go-grpc`; each package's `generate.sh` already sed-patches back to `Version7` and strips `StaticMethod` — don't run protoc manually and overwrite |
-| Port conflict | Use `bash sharding-blockchain/kill.sh` or `ss -ltnp` to locate and free |
-| OCC timeout falsely reverts in-flight txs | `OccTimeoutSec` too small (should be ≥ several block intervals); or disable `OccTimeoutEnabled` |
-
----
-
-*Document date: 2026-08-28 · Based on `cross-shard-tee-demo` branch (commit f7966a1)*
