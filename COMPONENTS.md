@@ -16,7 +16,7 @@ Symphony
 ## 1. 组件总览
 
 | 组件 | 目录 |  职责 |
-|---|---|---|---|
+|---|---|---|
 | 分片区块链仿真器 | `sharding-blockchain/` | PBFT 共识分片链 + 跨分片检测 + OCC 校验提交 + Merkle 证明 + 注册/裁决 |
 | 主链 EVM 库 | `sharding-evm/` | 改造版 go-ethereum，在 CALL 操作码中检测跨分片调用 |
 | TEE 通信代理 | `tee-host/`  | 分片 ↔ enclave 消息转发 + enclave pool 复执投票 + challenge 检测 |

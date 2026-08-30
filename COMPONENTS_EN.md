@@ -17,7 +17,7 @@ The project is organized into four responsibility layers: **Shard-chain layer**,
 ## 1. Component Overview
 
 | Component | Directory | responsibility |
-|---|---|---|---|
+|---|---|---|
 | Sharded blockchain emulator | `sharding-blockchain/` | PBFT-consensus shard chain + cross-shard detection + OCC validation/commit + Merkle proof + registry/adjudication |
 | Main-chain EVM library | `sharding-evm/` |  Modified go-ethereum; detects cross-shard calls in the CALL opcode |
 | TEE communication proxy | `tee-host/` |  Shard ↔ enclave message forwarding + enclave pool re-execution voting + challenge detection |
