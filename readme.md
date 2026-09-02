@@ -1,6 +1,6 @@
 # Symphony
 
-**The current version of the code is intended for reviewers only.**
+**During the review process, the current version of the code is made available to reviewers only. The final version will be publicly released upon acceptance of the paper.**
 
 ![Architecture](assets/framework.png)
 
